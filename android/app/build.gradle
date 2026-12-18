@@ -1,0 +1,39 @@
+plugins { id 'com.android.application' }
+
+android {
+    namespace 'com.moodcompanion.beta'
+    compileSdk 35
+    defaultConfig {
+        applicationId 'com.moodcompanion.beta'
+        minSdk 31
+        targetSdk 35
+        versionCode 1
+        versionName '0.1-beta'
+        ndk { abiFilters 'arm64-v8a', 'x86_64' }
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+    sourceSets.main.assets.srcDirs = [layout.buildDirectory.dir('generated/modelAssets').get().asFile]
+
+    packaging { jniLibs { useLegacyPackaging = true } }
+}
+dependencies {
+    implementation 'org.opencv:opencv:4.12.0'
+    testImplementation 'junit:junit:4.13.2'
+    implementation 'androidx.activity:activity:1.10.1'
+    implementation 'androidx.camera:camera-camera2:1.4.2'
+    implementation 'androidx.camera:camera-lifecycle:1.4.2'
+    implementation 'androidx.camera:camera-view:1.4.2'
+}
+
+tasks.register('copyBundledModels', Copy) {
+    from('../../models') {
+        include 'face_detection_yunet_2023mar.onnx'
+        include 'facial_expression_recognition_mobilefacenet_2022july.onnx'
+        include '*LICENSE', 'NOTICE.md', 'checksums.txt'
+    }
+    into layout.buildDirectory.dir('generated/modelAssets')
+}
+tasks.named('preBuild').configure { dependsOn 'copyBundledModels' }

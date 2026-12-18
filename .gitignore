@@ -35,3 +35,10 @@ models/emotiefflib/
 
 # Optional neural voice model
 models/kokoro/
+
+# Android local build output and signing material
+android/.gradle/
+android/**/build/
+android/local.properties
+android/**/*.jks
+android/**/*.keystore
