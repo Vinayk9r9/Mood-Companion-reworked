@@ -3,6 +3,7 @@ from threading import Lock
 from time import perf_counter
 import numpy as np
 import cv2
+from expression_models import efficientnet_scores, probabilities
 
 models = Path(__file__).parent / "models"
 detector = cv2.FaceDetectorYN.create(
@@ -23,7 +24,7 @@ target = np.array(
 )
 
 
-def predict(frame):
+def predict(frame, engine="mobilefacenet", compare=False):
     start = perf_counter()
     h, w = frame.shape[:2]
     with lock:
@@ -43,15 +44,37 @@ def predict(frame):
         crop = cv2.warpAffine(frame, transform, (112, 112))
         if not 32 < crop.mean() < 235:
             return dict(message="Try more even lighting.")
-        net.setInput(
-            cv2.dnn.blobFromImage(
-                crop, 1 / 127.5, (112, 112), (127.5,) * 3, swapRB=True
-            )
-        )
-        logits = net.forward().flatten()
-        scores = np.exp(logits - logits.max())
-        return dict(
-            scores=dict(zip(labels, (scores / scores.sum()).tolist())),
+        # Use each model's expected preprocessing on the same detected face.
+        x0, y0 = max(0, int(x)), max(0, int(y))
+        x1, y1 = min(w, int(np.ceil(x + width))), min(h, int(np.ceil(y + height)))
+        face = frame[y0:y1, x0:x1]
+
+        def classify(name):
+            begun = perf_counter()
+            if name == "mobilefacenet":
+                net.setInput(cv2.dnn.blobFromImage(
+                    crop, 1 / 127.5, (112, 112), (127.5,) * 3, swapRB=True
+                ))
+                scores = probabilities(net.forward(), labels)
+            else:
+                scores = efficientnet_scores(face)
+            return {"scores": scores, "ms": round((perf_counter() - begun) * 1000, 1)}
+
+        try:
+            primary = classify(engine)
+        except ValueError as exc:
+            return dict(message=str(exc))
+        result = dict(
+            scores=primary["scores"],
             box=[float(x / w), float(y / h), float(width / w), float(height / h)],
+            engine=engine,
             ms=round((perf_counter() - start) * 1000, 1),
         )
+        if compare:
+            other = "emotiefflib" if engine == "mobilefacenet" else "mobilefacenet"
+            result["comparison"] = {engine: primary}
+            try:
+                result["comparison"][other] = classify(other)
+            except ValueError as exc:
+                result["comparison_error"] = str(exc)
+        return result

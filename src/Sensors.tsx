@@ -20,7 +20,13 @@ export function CameraPanel({
     [stats, setStats] = useState<Scores>({}),
     [box, setBox] = useState<number[]>([]),
     [paused, pause] = useState(false),
-    [cal, setCal] = useState(false);
+    [cal, setCal] = useState(false),
+    [engine, setEngine] = useState("mobilefacenet"),
+    [compare, setCompare] = useState(false),
+    [comparison, setComparison] = useState<
+      Record<string, { scores: Scores; ms: number }>
+    >({}),
+    [comparisonError, setComparisonError] = useState("");
   useEffect(() => {
     let alive = true,
       stream: MediaStream | undefined,
@@ -30,6 +36,8 @@ export function CameraPanel({
     function reset(s: string) {
       message(s);
       setStats({});
+      setComparison({});
+      setComparisonError("");
       setBox([]);
       t.clear();
       latest.current("Uncertain");
@@ -57,11 +65,14 @@ export function CameraPanel({
             canvas.toBlob(r, "image/jpeg", 0.85),
           );
           if (!alive) return;
-          const res = await fetch("/api/frame", {
-            method: "POST",
-            body,
-            signal: controller.signal,
-          });
+          const res = await fetch(
+            "/api/frame?engine=" + engine + "&compare=" + compare,
+            {
+              method: "POST",
+              body,
+              signal: controller.signal,
+            },
+          );
           if (!res.ok) throw Error();
           const d = await res.json();
           if (!alive) return;
@@ -70,6 +81,8 @@ export function CameraPanel({
             const label = t.update(d.scores);
             latest.current(label);
             setStats({ ...t.average });
+            setComparison(d.comparison || {});
+            setComparisonError(d.comparison_error || "");
             setBox(d.box);
             message(
               (label === "Uncertain" ? "Uncertain · hold steady" : label) +
@@ -121,7 +134,7 @@ export function CameraPanel({
       clearTimeout(timer);
       stream?.getTracks().forEach((t) => t.stop());
     };
-  }, [active, paused]);
+  }, [active, paused, engine, compare]);
   useEffect(() => {
     if (!active) {
       pause(false);
@@ -167,6 +180,30 @@ export function CameraPanel({
       </div>
       <div>
         <h3>Expression scores</h3>
+        <label>
+          Expression model
+          <select
+            value={engine}
+            disabled={active}
+            onChange={(e) => setEngine(e.target.value)}
+          >
+            <option value="mobilefacenet">MobileFaceNet (original)</option>
+            <option value="emotiefflib">EmotiEffLib (optional test)</option>
+          </select>
+        </label>
+        <label className="check">
+          <input
+            type="checkbox"
+            checked={compare}
+            disabled={active}
+            onChange={(e) => setCompare(e.target.checked)}
+          />
+          Compare both models on the same camera frame
+        </label>
+        <small>
+          Turn off the camera to change models. Only the selected model updates
+          Auto mood.
+        </small>
         <p>
           Use the camera alone. Frames go to your local server for analysis and
           are discarded. Expression estimates can be wrong.
@@ -175,9 +212,30 @@ export function CameraPanel({
           <div className="meter" key={k}>
             {k}
             <progress value={v} max={1} />
-            {Math.round(v * 100)}%
+            {v > 0 && v < 0.0001 ? "<0.01" : (v * 100).toFixed(2)}%
           </div>
         ))}
+        {comparisonError && <p role="status">{comparisonError}</p>}
+        {compare &&
+          Object.entries(comparison).map(([name, result]) => (
+            <div key={name}>
+              <h3>
+                {name === "mobilefacenet" ? "MobileFaceNet" : "EmotiEffLib"} ·
+                raw scores
+              </h3>
+              <p>Inference: {result.ms} ms</p>
+              {Object.entries(result.scores).map(([label, value]) => (
+                <div className="meter" key={label}>
+                  {label}
+                  <progress value={value} max={1} />
+                  {value > 0 && value < 0.0001
+                    ? "<0.01"
+                    : (value * 100).toFixed(2)}
+                  %
+                </div>
+              ))}
+            </div>
+          ))}
         <button
           disabled={!cal && tracker.current.count < 4}
           onClick={() => {

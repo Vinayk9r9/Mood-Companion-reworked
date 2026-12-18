@@ -15,7 +15,7 @@ with sync_playwright() as pw:
       };
     """)
     scores = {"Happy": 0.95, "Sad": 0.05}
-    page.route("**/api/frame", lambda route: route.fulfill(json={
+    page.route("**/api/frame*", lambda route: route.fulfill(json={
         "scores": scores, "box": [0.2, 0.2, 0.6, 0.6], "ms": 10
     }))
     page.goto("http://127.0.0.1:8000")

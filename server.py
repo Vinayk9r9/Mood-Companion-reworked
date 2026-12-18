@@ -1,3 +1,4 @@
+from typing import Literal
 from starlette.responses import Response
 import os, time, cv2, httpx, numpy as np
 from dotenv import load_dotenv
@@ -31,7 +32,7 @@ async def local(request: Request, call_next):
 
 
 @app.post("/api/frame")
-async def frame(request: Request):
+async def frame(request: Request, engine: Literal["mobilefacenet", "emotiefflib"] = "mobilefacenet", compare: bool = False):
     if (
         request.headers.get("content-type") != "image/jpeg"
         or not 0 < int(request.headers.get("content-length", "0")) <= 500000
@@ -42,7 +43,7 @@ async def frame(request: Request):
     )
     if image is None or max(image.shape) > 1024:
         raise HTTPException(400, "Invalid frame")
-    return await run_in_threadpool(predict, image)
+    return await run_in_threadpool(predict, image, engine, compare)
 
 
 cache = {}

@@ -82,6 +82,26 @@ The first setup requires internet access; after the download, the app loads the 
 
 On Assistant, stop any wake-listening session, then choose **Dictate message (offline)**. Wait for the recording indicator, speak, and pause for about 1.5 seconds to finish automatically (enabled by default in Privacy), or click **Finish dictation**. Capture ends automatically after 30 seconds. The displayed last transcription time measures decoding, not model loading or the silence interval. The microphone is released before inference. The resulting text is appended to your editable message box; review it and press Send to use the existing command handler. **Cancel dictation**, closing the application tab or stopping the server ends capture. Audio is processed in bounded memory and discarded; no recordings are saved. To return to hands-free mode, start local listening again. Browser one-command mode is unchanged. Recognition depends on the model and device; review the transcript before sending.
 
+## Optional expression-model comparison (Windows)
+
+MobileFaceNet remains the default. The optional EmotiEffLib EfficientNet-B0 model runs directly through ONNX Runtime on CPU, without installing PyTorch or changing the voice dependencies. The upstream [EmotiEffLib project](https://github.com/sb-ai-lab/EmotiEffLib) is the model source; model preprocessing follows its published implementation. Download explicitly from its v1.1.1 release (not at runtime).
+
+From **D:\Project\Mood-Companion**, with the server stopped:
+
+```powershell
+python -m pip install -r requirements-expression.txt
+New-Item -ItemType Directory -Force models/emotiefflib | Out-Null
+Invoke-WebRequest -Uri "https://raw.githubusercontent.com/sb-ai-lab/EmotiEffLib/v1.1.1/models/affectnet_emotions/onnx/enet_b0_8_best_vgaf.onnx" -OutFile "models/emotiefflib/enet_b0_8_best_vgaf.onnx"
+Get-FileHash models/emotiefflib/enet_b0_8_best_vgaf.onnx -Algorithm SHA256
+npm.cmd run build
+```
+
+Expected SHA256: `fa07e841fd06c7a67ee651ea4e6e4a3a2bb5695f47b37a7da50492526f59c898`. Do not use unexpected model bytes. The model directory is ignored by Git.
+
+On Live Monitor with the camera off, select either engine and optionally check **Compare both models on the same camera frame**. Then enable the camera. Only the selected engine changes the stabilized Auto estimate; comparison shows both raw distributions and inference durations. The extra contempt class in the eight-class model is represented as Uncertain, not redistributed among the seven existing classes. Comparison mode increases CPU usage; turn it off after testing. Model selection resets to MobileFaceNet when the app reloads while testing is underway.
+
+For a repeatable labeled comparison, place locally authorized test images in folders named Angry, Disgusted, Fearful, Happy, Neutral, Sad and Surprised under a dataset directory outside the repository. Run `python benchmark_expressions.py "D:\path\to\dataset" --limit 30`. It prints correct counts per class, coverage, overall top-1 accuracy and median model inference time. Neither camera frames nor images are saved by the benchmark. Do not treat class confidence as accuracy or expression estimates as reliable measures of internal mood.
+
 ## Optional providers
 
 Copy .env.example to .env beside server.py. Set TMDB_TOKEN to a TMDB API read access token and TICKETMASTER_KEY to a Discovery API consumer key. Restart and enable online listings in Privacy. Only configure providers you use. Apple track lookup uses public search. Select Look up track, then Search. Events require a city search. Check final prices, distance, age rules and availability with providers. Missing results do not prove unavailability.
