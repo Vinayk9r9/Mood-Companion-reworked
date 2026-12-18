@@ -19,6 +19,51 @@ class VoiceTests(unittest.TestCase):
         wake.accept("hey blue sky", 7)
         self.assertIsNone(wake.accept("play music", 16))
 
+    def test_sensitivity_alias_and_invalid_phrase(self):
+        with self.assertRaises(ValueError):
+            WakePhrase("Miku")
+        with self.assertRaises(ValueError):
+            WakePhrase("Hello Sky", alias="Sky")
+        exact = WakePhrase("Hello Computer")
+        self.assertIsNone(exact.accept("hello commuter play music", 1))
+        balanced = WakePhrase("Hello Computer", "balanced")
+        self.assertEqual(balanced.accept("hello commuter play music", 1), "play music")
+        self.assertIsNone(balanced.accept("a hello computer play music", 2))
+        self.assertIsNone(balanced.accept("hey radio play music", 3))
+        alias = WakePhrase("Hello Miku", alias="hello me co")
+        self.assertEqual(alias.accept("hello me co recommend a movie", 4), "recommend a movie")
+        self.assertIsNone(alias.accept("hello me co", 5))
+        self.assertEqual(alias.accept("play music", 6), "play music")
+
+    def test_calibration_does_not_dispatch_commands(self):
+        opened = []
+        class Stream:
+            active = True
+            def __init__(self, callback, **kwargs):
+                self.callback = callback
+            def __enter__(self):
+                opened.append(True)
+                self.callback(b"dummy", 0, None, None)
+                return self
+            def __exit__(self, *args):
+                opened.pop()
+        class Rec:
+            def AcceptWaveform(self, data):
+                return True
+            def Result(self):
+                return json.dumps({"text": "hello me co"})
+        class Device:
+            RawInputStream = Stream
+        with TestClient(app) as client, patch("local_voice.open_recognizer", return_value=(Device, Rec(), 16000)):
+            with client.websocket_connect("/api/voice", headers={"origin": "http://testserver"}) as ws:
+                ws.send_json({"enable": True, "phrase": "hello miku", "test": True})
+                self.assertIn("Loading", ws.receive_json()["state"])
+                self.assertIn("Testing", ws.receive_json()["state"])
+                self.assertEqual(ws.receive_json(), {"testResult": {"heard": "hello me co", "matched": False}})
+                self.assertFalse(opened)
+                with self.assertRaises(WebSocketDisconnect):
+                    ws.receive_json()
+
     def test_origin_and_opt_in(self):
         with TestClient(app) as client, patch("local_voice.open_recognizer") as mic:
             with self.assertRaises(WebSocketDisconnect):

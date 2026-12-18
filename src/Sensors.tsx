@@ -202,7 +202,16 @@ export function useVoice(p: Pref, run: (q: string) => string) {
     socket = useRef<WebSocket | null>(null),
     [state, status] = useState("Idle"),
     [log, setLog] = useState<string[]>([]),
-    [on, setOn] = useState(false);
+    [on, setOn] = useState(false),
+    [testResult, setTestResult] = useState<{
+      heard: string;
+      matched: boolean;
+    } | null>(null);
+  const validPhrase = (value: string) =>
+    value.length <= 80 && /^[a-zA-Z]+(?: +[a-zA-Z]+){1,7}$/.test(value.trim());
+  const validWake =
+    validPhrase(p.wakePhrase) &&
+    (!p.wakeAlias.trim() || validPhrase(p.wakeAlias));
   const latest = useRef(run),
     settings = useRef(p);
   latest.current = run;
@@ -264,19 +273,28 @@ export function useVoice(p: Pref, run: (q: string) => string) {
       window.speechSynthesis.speak(u);
     } else done();
   }
-  function startLocal() {
-    const phrase = (p.wakePhrase || "").trim();
-    if (!/^[a-zA-Z]+(?: +[a-zA-Z]+){1,7}$/.test(phrase)) {
+  function startLocal(test = false) {
+    const phrase = p.wakePhrase.trim();
+    if (!validWake) {
       status("Enter 2–8 English words in Voice settings.");
       return;
     }
+    setTestResult(null);
     const ws = new WebSocket("ws://" + location.host + "/api/voice");
     socket.current = ws;
     setOn(true);
     status("Connecting to local voice service");
     ws.onopen = () => {
       if (socket.current === ws)
-        ws.send(JSON.stringify({ enable: true, phrase }));
+        ws.send(
+          JSON.stringify({
+            enable: true,
+            phrase,
+            sensitivity: p.wakeSensitivity,
+            alias: p.wakeAlias.trim(),
+            test,
+          }),
+        );
     };
     ws.onmessage = (event) => {
       if (socket.current !== ws) return;
@@ -284,6 +302,10 @@ export function useVoice(p: Pref, run: (q: string) => string) {
       if (data.error) {
         stop();
         status(data.error);
+      } else if (data.testResult) {
+        stop();
+        setTestResult(data.testResult);
+        status("Wake phrase test complete · microphone off");
       } else if (data.command) send(data.command, ws);
       else if (data.state) status(data.state);
     };
@@ -348,14 +370,29 @@ export function useVoice(p: Pref, run: (q: string) => string) {
     send,
     stop,
     stopBrowser,
+    validWake,
+    testResult,
+    clearTest: () => setTestResult(null),
+    test: () => {
+      stop();
+      startLocal(true);
+    },
     log,
     controls: (
       <div className="row">
-        <button className="primary" onClick={on ? stop : start}>
+        <button
+          className="primary"
+          disabled={!on && p.wake && !validWake}
+          onClick={on ? stop : start}
+        >
           <Mic />
           {on ? "Stop listening" : p.wake ? "Start local listening" : "Listen"}
         </button>
-        <span aria-live="polite">{state}</span>
+        <span aria-live="polite">
+          {!on && p.wake && !validWake
+            ? "Enter 2–8 English words in Voice settings."
+            : state}
+        </span>
         {(on || state.startsWith("Speaking")) && (
           <>
             <span className="wave">▎▍▊▍▎</span>

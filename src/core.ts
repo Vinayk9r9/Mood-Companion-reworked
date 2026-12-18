@@ -400,6 +400,8 @@ export const defaults = {
   online: false,
   wake: false,
   wakePhrase: "Hey Mood Companion",
+  wakeSensitivity: "balanced",
+  wakeAlias: "",
   speak: false,
   voice: "en-IN",
   hold: 10,

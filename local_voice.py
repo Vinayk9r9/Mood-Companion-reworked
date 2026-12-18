@@ -18,24 +18,68 @@ def normalize(text):
     return " ".join(re.findall(r"[a-z]+", text.lower()))
 
 
+def valid_phrase(phrase):
+    return isinstance(phrase, str) and len(phrase) <= 80 and bool(
+        re.fullmatch(r"[a-zA-Z]+(?: +[a-zA-Z]+){1,7}", phrase.strip())
+    )
+
+
+def one_edit(a, b):
+    """A single substitution, insertion, deletion, or adjacent transposition."""
+    if abs(len(a) - len(b)) > 1:
+        return False
+    if len(a) == len(b):
+        differences = [i for i, (x, y) in enumerate(zip(a, b)) if x != y]
+        return len(differences) <= 1 or (
+            len(differences) == 2 and differences[1] == differences[0] + 1
+            and a[differences[0]] == b[differences[1]]
+            and a[differences[1]] == b[differences[0]]
+        )
+    if len(a) > len(b):
+        a, b = b, a
+    return any(b[:i] + b[i+1:] == a for i in range(len(b)))
+
+
 class WakePhrase:
-    def __init__(self, phrase):
+    def __init__(self, phrase, sensitivity="exact", alias=""):
+        if not valid_phrase(phrase) or not isinstance(alias, str) or (alias and not valid_phrase(alias)):
+            raise ValueError("Use a wake phrase and optional alias of 2–8 English words.")
+        if sensitivity not in ("exact", "balanced"):
+            raise ValueError("Invalid wake phrase sensitivity.")
         self.phrase = normalize(phrase)
-        if (not 2 <= len(self.phrase.split()) <= 8 or len(phrase) > 80
-                or not re.fullmatch(r"[a-zA-Z]+(?: +[a-zA-Z]+){1,7}", phrase.strip())):
-            raise ValueError("Use a wake phrase of 2–8 English words.")
+        self.alias = normalize(alias)
+        self.sensitivity = sensitivity
         self.until = 0
+
+    def prefix_length(self, text):
+        words = normalize(text).split()
+        for candidate in sorted((self.phrase, self.alias), key=lambda p: len(p.split()), reverse=True):
+            if not candidate:
+                continue
+            expected = candidate.split()
+            if words[:len(expected)] == expected:
+                return len(expected)
+        if self.sensitivity == "balanced":
+            expected = self.phrase.split()
+            heard = words[:len(expected)]
+            if len(heard) == len(expected):
+                mismatches = [(a, b) for a, b in zip(expected, heard) if a != b]
+                # Keep at least one word exact; avoid fuzzy matching short words.
+                if len(mismatches) == 1:
+                    a, b = mismatches[0]
+                    if min(len(a), len(b)) >= 4 and one_edit(a, b):
+                        return len(expected)
+        return 0
 
     def accept(self, text, now):
         text = normalize(text)
         if not text:
             return None
-        if text == self.phrase:
-            self.until = now + 8
-            return None
-        if text.startswith(self.phrase + " "):
-            self.until = 0
-            return text[len(self.phrase) + 1:]
+        prefix = self.prefix_length(text)
+        if prefix:
+            command = " ".join(text.split()[prefix:])
+            self.until = 0 if command else now + 8
+            return command or None
         if self.until > now:
             self.until = 0
             return text
@@ -79,7 +123,8 @@ async def voice_socket(ws: WebSocket):
             phrase = config.get("phrase")
             if not isinstance(phrase, str):
                 raise ValueError("Enter a wake phrase.")
-            wake = WakePhrase(phrase)
+            wake = WakePhrase(phrase, config.get("sensitivity", "exact"), config.get("alias", ""))
+            testing = config.get("test") is True
             await ws.send_json({"state": "Loading offline voice model"})
             # Detect tab closure even while the model is loading or audio is quiet.
             receiver = asyncio.create_task(ws.receive_text())
@@ -99,10 +144,15 @@ async def voice_socket(ws: WebSocket):
                     samplerate=rate, blocksize=4000, dtype="int16",
                     channels=1, callback=callback,
                 ) as stream:
-                    await ws.send_json({"state": "Standby · waiting for wake phrase"})
+                    await ws.send_json({"state": "Testing · say your wake phrase" if testing else "Standby · waiting for wake phrase"})
+                    deadline = time.monotonic() + 12
+                    result = None
                     command = None
                     while not receiver.done():
                         now = time.monotonic()
+                        if testing and now >= deadline:
+                            result = {"heard": "", "matched": False}
+                            break
                         if wake.until and now >= wake.until:
                             wake.until = 0
                             rec.Reset()
@@ -116,13 +166,22 @@ async def voice_socket(ws: WebSocket):
                             continue
                         if await run_in_threadpool(rec.AcceptWaveform, chunk):
                             was_awake = bool(wake.until)
-                            command = wake.accept(json.loads(rec.Result()).get("text", ""), time.monotonic())
+                            heard = json.loads(rec.Result()).get("text", "")
+                            if testing and normalize(heard):
+                                result = {"heard": heard, "matched": wake.prefix_length(heard) == len(normalize(heard).split())}
+                                break
+                            if testing:
+                                continue
+                            command = wake.accept(heard, time.monotonic())
                             if command:
                                 break
                             if wake.until and not was_awake:
                                 await ws.send_json({"state": "Awake · say your command"})
                         await asyncio.sleep(0)
                 if receiver.done():
+                    return
+                if testing:
+                    await ws.send_json({"testResult": result})
                     return
                 # Release the mic while executing the command / speaking.
                 await ws.send_json({"command": command})

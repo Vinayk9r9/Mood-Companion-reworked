@@ -269,8 +269,12 @@ function App() {
           value={String(p[key])}
           maxLength={key === "region" ? 2 : 80}
           onChange={(e) => {
-            if (key === "wakePhrase") voice.stop();
+            if (key === "wakePhrase" || key === "wakeAlias") {
+              voice.stop();
+              voice.clearTest();
+            }
             pref({
+              ...(key === "wakePhrase" ? { wakeAlias: "" } : {}),
               [key]:
                 key === "region"
                   ? e.target.value.toUpperCase()
@@ -288,7 +292,10 @@ function App() {
           type="checkbox"
           checked={!!p[key]}
           onChange={() => {
-            if (key === "wake") voice.stop();
+            if (key === "wake") {
+              voice.stop();
+              voice.clearTest();
+            }
             pref({ [key]: !p[key] });
           }}
         />
@@ -309,9 +316,77 @@ function App() {
       {toggle("light", "Light theme")}
       {toggle("wake", "Use offline continuous wake-phrase mode")}
       {field("wakePhrase", "Wake phrase (2–8 English words)")}
+      {field("wakeAlias", "Recognized pronunciation (optional, 2–8 words)")}
+      <label>
+        Wake phrase sensitivity
+        <select
+          value={p.wakeSensitivity}
+          onChange={(e) => {
+            voice.stop();
+            voice.clearTest();
+            pref({ wakeSensitivity: e.target.value });
+          }}
+        >
+          <option value="exact">
+            Exact match · fewer accidental activations
+          </option>
+          <option value="balanced">
+            Balanced · tolerate one small spelling error
+          </option>
+        </select>
+      </label>
+      <div className="row">
+        <button
+          disabled={!p.wake || !voice.validWake || voice.on}
+          onClick={voice.test}
+        >
+          Test wake phrase
+        </button>
+        {voice.on && <button onClick={voice.stop}>Stop listening</button>}
+        <span role="status">{voice.state}</span>
+      </div>
+      {p.wake && !voice.validWake && (
+        <p>
+          Enter 2–8 English words; leave the pronunciation field empty if
+          unused.
+        </p>
+      )}
+      <p>
+        Test mode listens for a single utterance for up to 12 seconds, then
+        releases the microphone. No commands run. The result is not saved.
+      </p>
+      {voice.testResult && (
+        <div className="stack">
+          <p>
+            {voice.testResult.heard
+              ? "Heard: " + voice.testResult.heard
+              : "No speech recognized."}
+          </p>
+          <p>
+            {voice.testResult.matched
+              ? "Wake phrase matched."
+              : "Wake phrase did not match. Try again or set a recognized pronunciation."}
+          </p>
+          {!voice.testResult.matched &&
+            /^[a-zA-Z]+(?: +[a-zA-Z]+){1,7}$/.test(voice.testResult.heard) &&
+            voice.testResult.heard.length <= 80 && (
+              <button
+                onClick={() => {
+                  voice.stop();
+                  pref({ wakeAlias: voice.testResult!.heard });
+                  voice.clearTest();
+                }}
+              >
+                Use heard phrase as pronunciation
+              </button>
+            )}
+          <button onClick={voice.clearTest}>Clear test result</button>
+        </div>
+      )}
       <p>
         Choose a distinctive phrase, then start local listening in Assistant.
-        Changing the phrase stops the current session.
+        Changing the phrase, pronunciation or sensitivity stops the current
+        session.
       </p>
       {toggle("speak", "Read answers aloud")}
       {field("voice", "Speech language (e.g. en-IN)")}
