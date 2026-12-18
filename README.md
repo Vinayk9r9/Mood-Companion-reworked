@@ -104,7 +104,7 @@ For a repeatable labeled comparison, place locally authorized test images in fol
 
 ## Optional providers
 
-Copy .env.example to .env beside server.py. Set TMDB_TOKEN to a TMDB API read access token and TICKETMASTER_KEY to a Discovery API consumer key. Restart and enable online listings in Privacy. Only configure providers you use. Apple track lookup uses public search. Select Look up track, then Search. Events require a city search. Check final prices, distance, age rules and availability with providers. Missing results do not prove unavailability.
+Copy .env.example to .env beside server.py. Set TMDB_TOKEN to a TMDB API read access token and TICKETMASTER_KEY to a Discovery API consumer key. Restart and enable online listings in Privacy. Only configure providers you use. Movies & TV has an online TMDB discovery panel. With online mode enabled, select a type and genre, or ask the Assistant for a movie or TV recommendation; the latest mood snapshot maps to genre queries, with regional age classification checks and watch listings from TMDB/JustWatch. Only conservatively classified titles for IN, US and GB currently appear; missing availability is explicitly unknown. Offline demo picks remain separate. The API key stays on the server; no camera/audio data is sent to TMDB. Apple track lookup uses public search. Select Look up track, then Search. Events require a city search. Check final prices, distance, age rules and availability with providers. Missing results do not prove unavailability.
 
 Keep .env, personal test images, exported journal data and .venv out of source control. The ZIP contains no repository metadata. Keep the server bound to loopback. This single-user build is unsuitable for public hosting. A remote server would receive camera frames. Review provider terms and branding before any public launch.
 
@@ -113,3 +113,6 @@ Keep .env, personal test images, exported journal data and .venv out of source c
 If the port is occupied, stop the other local server. If camera access fails, check the site's browser permissions and close other camera apps. If speech is unavailable, type commands. If a provider fails, turn off online listings. If a dependency changes, rerun the manual install. On Windows N editions, OpenCV may need the Media Feature Pack. Open /docs on the running server for interactive API documentation.
 
 See [the semester report](docs/REPORT.md) for architecture, evidence, limitations and the demonstration outline.
+
+## Pending acceptance test
+After the recommendation API phase, retest EmotiEffLib with Faster Whisper simultaneously on Windows: verify live mood updates, wake phrase, fresh snapshot in Assistant recommendations, audio cue and automatic standby. This combined test was deferred by the user.

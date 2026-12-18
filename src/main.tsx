@@ -37,6 +37,7 @@ import {
 import { CameraPanel, useVoice } from "./Sensors.tsx";
 import { Journal, type Entry } from "./Journal.tsx";
 import { Online, get } from "./Online.tsx";
+import { TMDBPanel, discoverScreen, type ScreenPick } from "./TMDB.tsx";
 import "./style.css";
 const pages = [
   "Home",
@@ -91,6 +92,19 @@ function App() {
     [reply, answer] = useState(""),
     [track, pick] = useState("");
   const last = useRef<Item | undefined>(undefined);
+  const lastOnline = useRef<{ item: ScreenPick; region: string } | null>(null);
+  const onlineController = useRef<AbortController | null>(null);
+  const [onlinePicks, setOnlinePicks] = useState<ScreenPick[]>([]);
+  const [onlineNote, setOnlineNote] = useState("");
+  const [onlineBusy, setOnlineBusy] = useState(false);
+  useEffect(() => {
+    onlineController.current?.abort();
+    setOnlinePicks([]);
+    setOnlineNote("");
+    setOnlineBusy(false);
+    lastOnline.current = null;
+    return () => onlineController.current?.abort();
+  }, [p.online, p.region]);
   const autoMood = currentMood("", camera, live),
     current = currentMood(manual, camera, live),
     mood = manual || snap.name,
@@ -184,7 +198,55 @@ function App() {
     seed,
     date.getHours(),
   ).filter((i) => fb[i.id]?.save);
-  function command(input: string) {
+  async function loadOnline(
+    kind: "all" | "movie" | "tv",
+    genre: string,
+    requestedMood: string,
+    minutes: number,
+    signal?: AbortSignal,
+  ) {
+    onlineController.current?.abort();
+    const controller = new AbortController();
+    onlineController.current = controller;
+    const requestSignal = signal
+      ? AbortSignal.any([controller.signal, signal])
+      : controller.signal;
+    setOnlineBusy(true);
+    setOnlinePicks([]);
+    setOnlineNote("Discovering titles from TMDB…");
+    lastOnline.current = null;
+    try {
+      const result = await discoverScreen(
+        { kind, genre, mood: requestedMood, mode, region: p.region, minutes },
+        requestSignal,
+      );
+      if (requestSignal.aborted) return null;
+      setOnlinePicks(result.items);
+      setOnlineNote(
+        (mode === "Surprise"
+          ? "General discovery"
+          : "Recommendation context: " + requestedMood) +
+          " · " +
+          (result.items.length
+            ? result.items.length + " verified classified titles"
+            : "No suitably classified titles found") +
+          (result.reason ? ". " + result.reason : ""),
+      );
+      return result.items;
+    } catch (e) {
+      if (requestSignal.aborted) return null;
+      setOnlineNote(
+        String(e) + " Offline demonstration catalogue is available below.",
+      );
+      return [];
+    } finally {
+      if (onlineController.current === controller) {
+        setOnlineBusy(false);
+        if (requestSignal.aborted) setOnlineNote("Discovery cancelled.");
+      }
+    }
+  }
+  function command(input: string, signal: AbortSignal) {
     let q = input.toLowerCase();
     function respond(s: string) {
       answer(s);
@@ -222,6 +284,23 @@ function App() {
       return respond("Choose a target mood above your picks.");
     }
     if (/where|stream/.test(q)) {
+      const online = lastOnline.current;
+      if (
+        p.online &&
+        online &&
+        online.region === p.region &&
+        (/this|that|it|last/.test(q) ||
+          q.includes(online.item.title.toLowerCase()))
+      ) {
+        nav(2);
+        return respond(
+          online.item.title +
+            " · " +
+            (online.item.providers.length
+              ? online.item.providers.join(", ") + " in " + p.region
+              : "No verified regional watch listing. See TMDB details."),
+        );
+      }
       const i =
         items.find((i) => screen(i) && q.includes(i.title.toLowerCase())) ||
         last.current ||
@@ -240,7 +319,7 @@ function App() {
       ? 3
       : /activit|near me|to do|evening/.test(q)
         ? 4
-        : /movie|watch|show|film|funny/.test(q)
+        : /movie|watch|show|film|funny|\btv\b|series/.test(q)
           ? 2
           : 0;
     let minutes = Number(q.match(/(\d+)\s*min/)?.[1] || 0);
@@ -263,6 +342,46 @@ function App() {
       mode === "Change" ? "Target mood: " + goal : moodDescription();
     nav(pageId);
     filter(next);
+    if (p.online && pageId === 2) {
+      const kind = /movie|film/.test(q)
+        ? "movie"
+        : /\btv\b|series|show/.test(q)
+          ? "tv"
+          : "all";
+      const genre = /funny|comedy/.test(q)
+        ? "Comedy"
+        : /animation|animated/.test(q)
+          ? "Animation"
+          : /drama/.test(q)
+            ? "Drama"
+            : /family/.test(q)
+              ? "Family"
+              : "";
+      return loadOnline(kind, genre, requestTarget, minutes, signal).then(
+        (results) => {
+          if (signal.aborted || results === null) return "";
+          const item = results[0];
+          if (!item)
+            return respond(
+              context +
+                ". No verified suitable TMDB picks were returned. The offline demo catalogue is available below.",
+            );
+          lastOnline.current = { item, region: p.region };
+          last.current = undefined;
+          return respond(
+            context +
+              ". From TMDB, try " +
+              item.title +
+              (item.year ? " (" + item.year + ")" : "") +
+              ". " +
+              (item.providers.length
+                ? "Listed in " + p.region + " on " + item.providers.join(", ")
+                : "Regional watch availability is not verified."),
+          );
+        },
+      );
+    }
+    lastOnline.current = null;
     let i = rank(
       p,
       next,
@@ -359,10 +478,11 @@ function App() {
       {toggle("history", "Save mood snapshots and notes on this browser")}
       {toggle("online", "Online listings and artwork")}
       <p>
-        Online mode requests catalogue titles and your region from TMDB.
-        Searches share the entered city with Ticketmaster or search terms with
-        Apple. Artwork loads from providers. Offline mode keeps the catalogue
-        local. External links and speech recognition may still use the network.
+        Online discovery sends genre queries and your selected region to TMDB,
+        not camera or microphone data. Searches share the entered city with
+        Ticketmaster or search terms with Apple. Artwork loads from providers.
+        Offline mode keeps the catalogue local. External links and speech
+        recognition may still use the network.
       </p>
       {toggle("light", "Light theme")}
       {toggle("wake", "Use offline continuous wake-phrase mode")}
@@ -707,8 +827,15 @@ function App() {
       </label>
       <button
         onClick={() => {
-          captureCurrentMood();
+          const fresh = captureCurrentMood();
           shuffle(seed + 1);
+          if (p.online && page === 2)
+            void loadOnline(
+              "all",
+              "",
+              mode === "Change" ? goal : fresh,
+              f.minutes,
+            );
         }}
       >
         <RefreshCw />
@@ -1020,6 +1147,24 @@ function App() {
                     ))}
                   </div>
                 )}
+                {page === 2 && p.online && (
+                  <TMDBPanel
+                    items={onlinePicks}
+                    note={onlineNote}
+                    busy={onlineBusy}
+                    region={p.region}
+                    onLoad={(kind, genre) => {
+                      const fresh = captureCurrentMood();
+                      void loadOnline(
+                        kind,
+                        genre,
+                        mode === "Change" ? goal : fresh,
+                        f.minutes,
+                      );
+                    }}
+                  />
+                )}
+                {page === 2 && <h2>Offline demonstration catalogue</h2>}
                 {grid(list)}
                 {page > 2 && p.online && (
                   <Online
@@ -1113,8 +1258,30 @@ function App() {
             <footer>
               Expression estimates are optional. Check age guidance before
               watching.{" "}
-              {p.online &&
-                "This product uses the TMDB API but is not endorsed or certified by TMDB. Watch data via JustWatch."}
+              {p.online && (
+                <>
+                  <a
+                    href="https://www.themoviedb.org"
+                    target="_blank"
+                    rel="noreferrer"
+                  >
+                    <img
+                      width="48"
+                      src="https://upload.wikimedia.org/wikipedia/commons/8/89/Tmdb.new.logo.svg"
+                      alt="TMDB"
+                    />
+                  </a>{" "}
+                  This product uses the TMDB API but is not endorsed or
+                  certified by TMDB. Watch data via JustWatch.{" "}
+                  <a
+                    href="https://commons.wikimedia.org/wiki/File:Tmdb.new.logo.svg"
+                    target="_blank"
+                    rel="noreferrer"
+                  >
+                    Logo credit
+                  </a>
+                </>
+              )}
             </footer>
           </main>
         </>

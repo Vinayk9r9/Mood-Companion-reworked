@@ -8,6 +8,7 @@ from starlette.concurrency import run_in_threadpool
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from vision import predict
 from local_voice import voice_socket
+from tmdb_discovery import discover as discover_tmdb
 
 load_dotenv()
 app = FastAPI()
@@ -80,6 +81,19 @@ def secret(name):
 
 
 country = Query("IN", pattern="^[A-Z]{2}$")
+
+
+@app.get("/api/discover/screen")
+async def screen_discovery(
+    region: str = country,
+    mood: Literal["Happy", "Sad", "Angry", "Fearful", "Surprised", "Disgusted", "Neutral", "Uncertain"] = "Uncertain",
+    mode: Literal["Match", "Change", "Surprise"] = "Match",
+    kind: Literal["movie", "tv", "all"] = "all",
+    genre: Literal["", "Comedy", "Drama", "Animation", "Family"] = "",
+    minutes: int = Query(0, ge=0, le=999),
+    page: int = Query(1, ge=1, le=5),
+):
+    return await discover_tmdb(fetch, secret("TMDB_TOKEN"), mood, mode, region, kind, genre, minutes, page)
 
 
 @app.get("/api/screen/{kind}/{number}")

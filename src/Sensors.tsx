@@ -257,11 +257,12 @@ export function CameraPanel({
 }
 export function useVoice(
   p: Pref,
-  run: (q: string) => string,
+  run: (q: string, signal: AbortSignal) => string | Promise<string>,
   insertDictation: (text: string) => void,
 ) {
   const rec = useRef<any>(null),
     socket = useRef<WebSocket | null>(null),
+    pendingCommand = useRef<AbortController | null>(null),
     audioContext = useRef<AudioContext | null>(null),
     [state, status] = useState("Idle"),
     [log, setLog] = useState<string[]>([]),
@@ -286,6 +287,8 @@ export function useVoice(
   insert.current = insertDictation;
 
   function stop() {
+    pendingCommand.current?.abort();
+    pendingCommand.current = null;
     const r = rec.current,
       ws = socket.current;
     rec.current = null;
@@ -304,14 +307,31 @@ export function useVoice(
   function stopBrowser() {
     if (!socket.current) stop();
   }
-  function send(q: string, local?: WebSocket) {
+  async function send(q: string, local?: WebSocket) {
     if (!q.trim()) return;
     // A typed command must not speak into an active local microphone.
     if (!local && socket.current) stop();
     status("Processing");
-    const answer = latest.current(q);
+    pendingCommand.current?.abort();
+    const controller = new AbortController();
+    pendingCommand.current = controller;
+    let answer: string;
+    try {
+      const result = latest.current(q, controller.signal);
+      if (typeof result === "string") {
+        answer = result;
+      } else {
+        answer = await result;
+        if (controller.signal.aborted || pendingCommand.current !== controller)
+          return;
+      }
+    } catch {
+      if (controller.signal.aborted) return;
+      answer = "The online request failed. Please try again.";
+    }
     setLog((l) => [...l.slice(-98), "You · " + q, "Companion · " + answer]);
     if (local && socket.current !== local) return;
+    if (pendingCommand.current === controller) pendingCommand.current = null;
     function done() {
       if (local) {
         if (socket.current === local && local.readyState === WebSocket.OPEN) {
