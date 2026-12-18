@@ -147,3 +147,23 @@ python -m uvicorn server:app --host 127.0.0.1 --port 8000
 Source: [kokoro-onnx](https://github.com/thewh1teagle/kokoro-onnx), model files v1.1. The optional model files are ignored by Git. The app never downloads a model automatically. In Privacy, enable Read answers aloud, choose Kokoro, select a voice and set speaking speed. First try a typed command, then try hands-free listening. The backend generates short English text segments in a worker thread and streams mono 24 kHz PCM to browser playback. The UI displays first audio queued time (includes local HTTP, initial model load and synthesis, not hardware playback latency). The camera and local recognizer remain unchanged; the recognizer's microphone closes during command execution and speech, and standby resumes after a short output tail. Interrupt response stops queued audio and returns a paused local session to standby; Stop voice ends the listening session. Voice recognition cannot hear an interrupt while playback is underway; use the visible button. Browser fallback in Kokoro mode is limited to a voice marked local by the browser, otherwise text remains available. Mid-stream failures do not replay the full response. An in-progress ONNX segment may finish in the worker even after interruption; no new segments are requested. No audio files are saved.
 
 Acceptance test: compare first audio queued time on the first and second command; enable camera and local Whisper (with explicit permissions), then repeat the same commands. Record camera inference and Whisper transcription latencies before and during speech, and check automatic standby, interrupt, rate/voice selection, and no self-trigger. Real model inference, Windows audio output, and combined performance require local testing.
+
+## Conversation mode and smooth voice
+
+Enable **Allow hands-free follow-up replies** in Privacy, then start local listening. Say the wake phrase once to initiate a command. When the assistant finishes responding, the visible Follow-up status indicates that a reply can be spoken without another wake phrase. Each window is 15 seconds and at most five follow-up turns are allowed before standby; say "end conversation" or "that's all" to return to standby, or Stop voice to turn the microphone off. Enable it only when nearby people agree. No audio is saved, and the mic stays closed during synthesis and playback.
+
+Smooth speech is on by default for Kokoro: it buffers the complete bounded response before playback to avoid pauses caused by generation or network-chunk timing. This may increase first-audio latency. Turn off Smooth speech to use lower-latency streamed playback. If speech still cuts out in smooth mode, compare the pure local synthesis and browser audio output; actual audio quality and latency require testing on the target device.
+
+Choose a recommendation, then say "save this" to store it locally in Saved. "Add this" asks for confirmation; respond "yes" or "no". Saved online items retain only their catalogue metadata and provider link. Erase all local data clears them.
+
+## Optional local general Q&A (Windows prototype)
+
+Basic app commands are handled by the existing deterministic router even without a language model. The optional Q&A adapter uses a read-only local Ollama instance at 127.0.0.1:11434 and Qwen3 4B (roughly 2.5 GB model download, plus runtime memory). Install Ollama using its [official Windows installer](https://ollama.com/download/windows). Keep Ollama in local-only mode (disable cloud features; see [Ollama local FAQ](https://docs.ollama.com/faq)) and keep the server bound to loopback. In PowerShell, download the model explicitly:
+
+```powershell
+ollama pull qwen3:4b
+```
+
+Start the local Ollama service, then start Mood Companion normally. Enable **Enable optional local general Q&A (Ollama)** in Privacy. Ask "What is jazz?" or a simple follow-up question. Short session context (up to eight messages) goes only to the loopback model, not to a cloud endpoint; no journal, microphone recordings, camera frames or API keys are passed to Ollama. The model can make mistakes and is not a source for verified movie or music recommendations. It has no tool access: recommendation selection, saving, and opening provider links remain explicit app actions. If Ollama is not installed or unavailable, built-in actions still work. Use Clear Q&A context to remove the context sent with future requests; reload to clear transient voice transcripts.
+
+This is the desktop prototype for a future optional local or hosted model architecture. First-run model selection/download, Android runtime integration, and remote service authentication/consent are not implemented. Do not expose this development backend or Ollama directly to the Internet.

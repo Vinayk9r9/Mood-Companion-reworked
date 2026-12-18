@@ -116,6 +116,50 @@ class VoiceTests(unittest.TestCase):
                 self.assertEqual(len(closed), 2)
         self.assertEqual(opened, closed)
 
+    def test_opted_in_followups_are_bounded_and_mic_released(self):
+        messages = iter(["hello sky recommend music", "number two", "save this",
+                         "another question", "what is jazz", "end conversation",
+                         "hello sky test"])
+        opened, closed = [], []
+
+        class Stream:
+            active = True
+            def __init__(self, callback, **kwargs):
+                self.callback = callback
+            def __enter__(self):
+                opened.append(1)
+                self.callback(b"dummy", 0, None, None)
+                return self
+            def __exit__(self, *args):
+                closed.append(1)
+
+        class Rec:
+            def AcceptWaveform(self, data):
+                return True
+            def Result(self):
+                return json.dumps({"text": next(messages)})
+            def Reset(self):
+                pass
+
+        class Device:
+            RawInputStream = Stream
+
+        with TestClient(app) as client, patch("local_voice.open_recognizer", return_value=(Device, Rec(), 16000)):
+            with client.websocket_connect("/api/voice", headers={"origin": "http://testserver"}) as ws:
+                ws.send_json({"enable": True, "phrase": "hello sky", "followup": True})
+                self.assertIn("Loading", ws.receive_json()["state"])
+                self.assertIn("Standby", ws.receive_json()["state"])
+                self.assertEqual(ws.receive_json()["command"], "recommend music")
+                for expected in ["number two", "save this", "another question", "what is jazz", "end conversation"]:
+                    self.assertEqual(len(opened), len(closed))
+                    ws.send_text("resume-followup")
+                    self.assertIn("Follow-up", ws.receive_json()["state"])
+                    self.assertEqual(ws.receive_json()["command"], expected)
+                ws.send_text("resume-followup")
+                self.assertIn("Standby", ws.receive_json()["state"])
+                self.assertEqual(ws.receive_json()["command"], "test")
+        self.assertEqual(opened, closed)
+
     def test_missing_model(self):
         with TestClient(app) as client, patch("local_voice.open_recognizer", side_effect=ValueError("Vosk model missing")):
             with client.websocket_connect("/api/voice", headers={"origin": "http://testserver"}) as ws:

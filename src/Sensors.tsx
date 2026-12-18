@@ -318,9 +318,9 @@ export function useVoice(
       if (ctx.state === "suspended") void ctx.resume().catch(() => {});
     } catch {}
   }
-  function resumeLocal(local: WebSocket) {
+  function resumeLocal(local: WebSocket, followup = false) {
     if (socket.current !== local || local.readyState !== WebSocket.OPEN) return;
-    status("Returning to standby");
+    status(followup ? "Preparing follow-up" : "Returning to standby");
     // Let the physical speaker output tail decay before reopening the mic.
     setTimeout(() => {
       if (
@@ -328,7 +328,7 @@ export function useVoice(
         local.readyState === WebSocket.OPEN &&
         !pendingCommand.current
       )
-        local.send("resume");
+        local.send(followup ? "resume-followup" : "resume");
     }, 150);
   }
   function interrupt() {
@@ -372,7 +372,14 @@ export function useVoice(
       if (pendingCommand.current !== controller) return;
       pendingCommand.current = null;
       pausedSocket.current = null;
-      if (local) resumeLocal(local);
+      if (local)
+        resumeLocal(
+          local,
+          settings.current.followup &&
+            !/^(?:end conversation|go to standby|that.s all|no thanks)[.! ]*$/i.test(
+              q.trim(),
+            ),
+        );
       else status("Idle");
     }
     if (
@@ -393,6 +400,7 @@ export function useVoice(
     const config = settings.current;
     if (config.ttsEngine === "kokoro") {
       const ctx = audioContext.current;
+      if (config.ttsSmooth) status("Speaking · preparing smooth audio");
       try {
         if (!ctx) throw new NeuralVoiceError(false);
         await playNeural(
@@ -401,7 +409,11 @@ export function useVoice(
           config.ttsVoice,
           config.ttsSpeed,
           controller.signal,
-          (ms) => setTtsNote("Kokoro first audio queued: " + ms + " ms"),
+          (ms) => {
+            status("Speaking · microphone paused");
+            setTtsNote("Kokoro first audio queued: " + ms + " ms");
+          },
+          config.ttsSmooth,
         );
         done();
         return;
@@ -498,6 +510,7 @@ export function useVoice(
                   alias: p.wakeAlias.trim(),
                   engine: p.wakeEngine,
                   wakeChime: !test && p.wakeChime,
+                  followup: !test && p.followup,
                   test,
                 },
           ),

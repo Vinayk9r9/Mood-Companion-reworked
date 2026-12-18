@@ -130,6 +130,9 @@ async def voice_socket(ws: WebSocket):
             wake = WakePhrase(phrase, config.get("sensitivity", "exact"), config.get("alias", ""))
             testing = config.get("test") is True
             wake_chime = config.get("wakeChime") is True and not testing
+            followup_enabled = config.get("followup") is True and not testing
+            followup_active = False
+            followup_remaining = 0
             engine = config.get("engine", "vosk")
             if engine not in ("vosk", "whisper"):
                 raise ValueError("Invalid recognizer.")
@@ -152,7 +155,9 @@ async def voice_socket(ws: WebSocket):
                     samplerate=rate, blocksize=rate // 4 if engine == "whisper" else 4000, dtype="int16",
                     channels=1, callback=callback,
                 ) as stream:
-                    await ws.send_json({"state": "Testing · say your wake phrase" if testing else "Standby · waiting for wake phrase"})
+                    await ws.send_json({"state": "Testing · say your wake phrase" if testing else
+                                        "Follow-up · reply within 15 seconds" if followup_active else
+                                        "Standby · waiting for wake phrase"})
                     deadline = time.monotonic() + 12
                     result = None
                     command = None
@@ -166,6 +171,8 @@ async def voice_socket(ws: WebSocket):
                             engine == "whisper" and rec.boundary.audio
                         ):
                             wake.until = 0
+                            followup_active = False
+                            followup_remaining = 0
                             rec.Reset()
                             await ws.send_json({"state": "Standby · waiting for wake phrase"})
                         if not stream.active:
@@ -189,9 +196,18 @@ async def voice_socket(ws: WebSocket):
                             # A command may finish decoding after the wake window.
                             if wake.until and not wake.prefix_length(heard):
                                 at = recognition.get("started_at") or at
+                            if wake.prefix_length(heard):
+                                followup_active = False
+                                followup_remaining = 5
                             command = wake.accept(heard, at)
                             if command:
+                                if followup_active:
+                                    followup_remaining = max(0, followup_remaining - 1)
                                 break
+                            if followup_active and not wake.until:
+                                followup_active = False
+                                followup_remaining = 0
+                                await ws.send_json({"state": "Standby · waiting for wake phrase"})
                             if wake.until and not was_awake:
                                 if wake_chime:
                                     # Pause capture so the speaker cannot feed the chime
@@ -219,13 +235,17 @@ async def voice_socket(ws: WebSocket):
                     return
                 # Release the mic while executing the command / speaking.
                 await ws.send_json({"command": command, "elapsed_ms": elapsed_ms} if engine == "whisper" else {"command": command})
-                if await asyncio.wait_for(receiver, 150) != "resume":
+                action = await asyncio.wait_for(receiver, 180)
+                if action not in ("resume", "resume-followup"):
                     return
                 receiver = asyncio.create_task(ws.receive_text())
                 while not audio.empty():
                     audio.get_nowait()
                 rec.Reset()
-                wake.until = 0
+                followup_active = bool(followup_enabled and action == "resume-followup" and followup_remaining > 0)
+                wake.until = time.monotonic() + 15 if followup_active else 0
+                if not followup_active:
+                    followup_remaining = 0
         except WebSocketDisconnect:
             pass
         except (ValueError, ImportError, TimeoutError) as exc:

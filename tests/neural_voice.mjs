@@ -24,6 +24,10 @@ test("streams split little-endian samples and completes playback", async () => {
     await playNeural(ctx, "Hello", "af_heart", 1, new AbortController().signal, () => {started = true;});
     assert.equal(started,true);
     assert.deepEqual(Array.from(buffers[0]),[-1,0.5]);
+    buffers.length = 0;
+    await playNeural(ctx, "Hello", "af_heart", 1, new AbortController().signal, () => {}, true);
+    assert.equal(buffers.length, 1);
+    assert.deepEqual(Array.from(buffers[0]), [-1,0.5]);
     globalThis.fetch = async () => new Response("missing", {status:503});
     await assert.rejects(playNeural(ctx, "Hello", "af_heart", 1, new AbortController().signal, ()=>{}),
       error => error instanceof NeuralVoiceError && !error.started);

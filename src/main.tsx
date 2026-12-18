@@ -106,11 +106,17 @@ function App() {
     [query, type] = useState(""),
     [reply, answer] = useState(""),
     [track, pick] = useState("");
+  const [onlineSaved, setOnlineSaved] = stored<Choice[]>("onlineSaved", []);
+  const conversation = useRef<
+    { role: "user" | "assistant"; content: string }[]
+  >([]);
+  const pendingSave = useRef<Choice | null>(null);
   const [choices, setChoices] = useState<Choice[]>([]);
   const [selectedChoice, setSelectedChoice] = useState<Choice | null>(null);
   function clearChoices() {
     setChoices([]);
     setSelectedChoice(null);
+    pendingSave.current = null;
   }
   function offer(options: Choice[], kind: "music" | "screen") {
     setChoices(options);
@@ -174,6 +180,7 @@ function App() {
   const showCatalogue =
     page === 2 ? showScreenFallback : page === 3 ? showMusicFallback : true;
   function pref(part: Partial<Pref>) {
+    if (part.localChat !== undefined) conversation.current = [];
     save({ ...p, ...part });
   }
   function record(name: string, source: string) {
@@ -335,6 +342,12 @@ function App() {
     let q = input.toLowerCase();
     function respond(s: string) {
       answer(s);
+      if (p.localChat && s)
+        conversation.current = [
+          ...conversation.current.slice(-6),
+          { role: "user", content: input.slice(0, 900) },
+          { role: "assistant", content: s.slice(0, 900) },
+        ];
       return s;
     }
     if (/stop listening/.test(q)) {
@@ -348,6 +361,14 @@ function App() {
     if (/stop (speaking|talking)/.test(q)) {
       voice.stop();
       return respond("Stopped.");
+    }
+    if (
+      /^(?:end conversation|go to standby|that.s all|no thanks)[.! ]*$/.test(
+        q.trim(),
+      )
+    ) {
+      clearChoices();
+      return respond("Returning to wake-phrase standby.");
     }
     if (/history|journal/.test(q)) {
       nav(6);
@@ -412,6 +433,88 @@ function App() {
         );
       }
     }
+    if (
+      pendingSave.current &&
+      /^(?:no|don't save|cancel)[.! ]*$/.test(q.trim())
+    ) {
+      pendingSave.current = null;
+      return respond("Not saved.");
+    }
+    const confirmedSave =
+      /^(yes|yes please|do it|save it)[.! ]*$/.test(q.trim()) &&
+      pendingSave.current;
+    const asksSave =
+      /^(?:save|add|bookmark) (?:this|it|that)(?: to (?:my )?saved(?: list)?)?[.! ]*$/.test(
+        q.trim(),
+      );
+    if (confirmedSave || asksSave) {
+      const choice = confirmedSave || selectedChoice;
+      if (!choice)
+        return respond(
+          choices.length
+            ? "Choose a recommendation first, then say save this."
+            : "Select a recommendation first so I know what to save.",
+        );
+      if (/^add /.test(q) && !/saved/.test(q)) {
+        pendingSave.current = choice;
+        return respond(
+          "Do you mean add " +
+            choice.title +
+            " to Saved? Say yes or save this.",
+        );
+      }
+      if (choice.kind === "offline") {
+        feedback((old) => ({
+          ...old,
+          [choice.item.id]: { ...old[choice.item.id], save: true },
+        }));
+      } else {
+        setOnlineSaved((old) =>
+          old.some((x) => x.kind === choice.kind && x.title === choice.title)
+            ? old
+            : [...old, choice],
+        );
+      }
+      pendingSave.current = null;
+      return respond("Saved " + choice.title + ". You can find it in Saved.");
+    }
+    pendingSave.current = null;
+    async function generalAnswer() {
+      if (!p.localChat)
+        return respond(
+          "General questions need the optional local Q&A model. Enable it in Privacy, or ask for a movie or music recommendation.",
+        );
+      try {
+        const response = await fetch("/api/chat", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            question: input.slice(0, 900),
+            history: conversation.current,
+          }),
+          signal: AbortSignal.any([signal, AbortSignal.timeout(40000)]),
+        });
+        if (!response.ok) throw Error("Model unavailable");
+        const data = await response.json();
+        if (signal.aborted) return "";
+        if (typeof data.answer !== "string" || !data.answer.trim())
+          throw Error("Invalid response");
+        return respond(data.answer);
+      } catch {
+        if (signal.aborted) return "";
+        return respond(
+          "The local Q&A model is unavailable. Check Ollama and try again. Built-in recommendation commands still work.",
+        );
+      }
+    }
+    // General educational questions go to the read-only model, not media discovery.
+    if (
+      /^(?:what (?:is|are|does)|why |how (?:does|do|is)|who (?:is|was)|explain |tell me about |can you explain)/.test(
+        q.trim(),
+      ) &&
+      !/recommend|suggest|current mood|my mood|wake phrase/.test(q)
+    )
+      return generalAnswer();
     const wantsRecommendation =
       /recommend|suggest|find|pick|movie|music|song|film|watch|activit|play |listen/.test(
         q,
@@ -488,10 +591,7 @@ function App() {
           ? 2
           : 0;
     let minutes = Number(q.match(/(\d+)\s*min/)?.[1] || 0);
-    if (!pageId && !minutes && !wantsRecommendation)
-      return respond(
-        "Try “Recommend a movie”, “Show my history” or “Play relaxing music”.",
-      );
+    if (!pageId && !minutes && !wantsRecommendation) return generalAnswer();
     let next = {
       ...filters,
       minutes,
@@ -736,7 +836,8 @@ function App() {
               key === "wake" ||
               key === "autoFinishDictation" ||
               key === "wakeChime" ||
-              key === "speak"
+              key === "speak" ||
+              key === "followup"
             ) {
               voice.stop();
               voice.clearTest();
@@ -763,6 +864,28 @@ function App() {
       {toggle("wake", "Use offline continuous wake-phrase mode")}
       {field("wakePhrase", "Wake phrase (2–8 English words)")}
       {toggle("wakeChime", "Play a chime when the assistant wakes")}
+      {toggle("followup", "Allow hands-free follow-up replies")}
+      {toggle("localChat", "Enable optional local general Q&A (Ollama)")}
+      <p>
+        Only text from this session is sent to the local model. It cannot
+        perform app actions or verify current facts. Responses may be
+        inaccurate.
+      </p>
+      {p.localChat && (
+        <button
+          onClick={() => {
+            conversation.current = [];
+            answer("Local Q&A context cleared.");
+          }}
+        >
+          Clear Q&A context
+        </button>
+      )}
+      <p>
+        After an answer, listen for up to 15 seconds for a reply, up to five
+        turns. Say “end conversation” to return to standby. Only enable when
+        people nearby consent.
+      </p>
       <label>
         Offline wake and command speech engine
         <select
@@ -903,6 +1026,11 @@ function App() {
           onChange={(e) => pref({ ttsSpeed: Number(e.target.value) })}
         />
       </label>
+      {p.ttsEngine === "kokoro" &&
+        toggle(
+          "ttsSmooth",
+          "Smooth speech (buffer entire answer before playback)",
+        )}
       {voice.ttsNote && <small role="status">{voice.ttsNote}</small>}
       <p>
         The camera and microphone start only when you enable them. Local voice
@@ -1391,7 +1519,11 @@ function App() {
                   <button onClick={clearChoices}>Cancel</button>
                 </div>
                 {p.wake && (
-                  <small>Say your wake phrase, then the number or title.</small>
+                  <small>
+                    {p.followup && voice.on
+                      ? "Reply during the follow-up window with a number or title."
+                      : "Say your wake phrase, then the number or title."}
+                  </small>
                 )}
               </section>
             )}
@@ -1666,6 +1798,46 @@ function App() {
             {page === 7 && (
               <>
                 {grid(saved)}
+                {onlineSaved.length > 0 && (
+                  <section className="stack">
+                    <h2>Saved online recommendations</h2>
+                    {onlineSaved.map((option, index) => (
+                      <div
+                        className="row panel"
+                        key={option.kind + option.title}
+                      >
+                        <strong>{option.title}</strong>
+                        {p.online && option.kind === "music" && (
+                          <a
+                            href={option.item.apple}
+                            target="_blank"
+                            rel="noreferrer"
+                          >
+                            Apple Music
+                          </a>
+                        )}
+                        {p.online && option.kind === "screen" && (
+                          <a
+                            href={option.item.watch || option.item.tmdb}
+                            target="_blank"
+                            rel="noreferrer"
+                          >
+                            View details
+                          </a>
+                        )}
+                        <button
+                          onClick={() =>
+                            setOnlineSaved((old) =>
+                              old.filter((_, i) => i !== index),
+                            )
+                          }
+                        >
+                          Remove
+                        </button>
+                      </div>
+                    ))}
+                  </section>
+                )}
                 <h2>Hidden</h2>
                 {items
                   .filter((i) => fb[i.id]?.hide)
@@ -1690,9 +1862,12 @@ function App() {
                     ) {
                       voice.stop();
                       enable(false);
-                      ["preferences", "feedback", "journal"].forEach((k) =>
-                        localStorage.removeItem("mc." + k),
-                      );
+                      [
+                        "preferences",
+                        "feedback",
+                        "journal",
+                        "onlineSaved",
+                      ].forEach((k) => localStorage.removeItem("mc." + k));
                       location.reload();
                     }
                   }}

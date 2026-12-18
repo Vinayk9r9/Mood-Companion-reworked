@@ -10,6 +10,7 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 from vision import predict
 from local_voice import voice_socket
 from local_tts import synthesize, speech_chunks, SAMPLE_RATE
+from local_chat import chat_answer
 from tmdb_discovery import discover as discover_tmdb
 from music_discovery import discover_music, MUSICBRAINZ, MusicBrainzRateLimiter
 
@@ -235,6 +236,24 @@ async def events(
         if not e.get("ageRestrictions", {}).get("legalAgeEnforced")
         and e["dates"]["status"]["code"] == "onsale"
     ]
+
+
+class ChatTurn(BaseModel):
+    role: Literal["user", "assistant"]
+    content: str = Field(min_length=1, max_length=900)
+
+
+class ChatRequest(BaseModel):
+    question: str = Field(min_length=1, max_length=900)
+    history: list[ChatTurn] = Field(default_factory=list, max_length=8)
+
+
+@app.post("/api/chat")
+async def local_chat(body: ChatRequest):
+    try:
+        return {"answer": await chat_answer(body.question, body.history)}
+    except (httpx.HTTPError, ValueError):
+        raise HTTPException(503, "Local Q&A model unavailable. Check Ollama setup.")
 
 
 class SpeechRequest(BaseModel):
