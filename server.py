@@ -1,4 +1,5 @@
 from typing import Literal
+import asyncio
 from pydantic import BaseModel, Field
 from starlette.responses import Response, StreamingResponse
 import os, time, cv2, httpx, numpy as np
@@ -11,6 +12,7 @@ from vision import predict
 from local_voice import voice_socket
 from local_tts import synthesize, speech_chunks, SAMPLE_RATE
 from local_chat import chat_answer
+from hosted_chat import hosted_answer, hosted_config
 from tmdb_discovery import discover as discover_tmdb
 from music_discovery import discover_music, MUSICBRAINZ, MusicBrainzRateLimiter
 
@@ -246,14 +248,41 @@ class ChatTurn(BaseModel):
 class ChatRequest(BaseModel):
     question: str = Field(min_length=1, max_length=900)
     history: list[ChatTurn] = Field(default_factory=list, max_length=8)
+    hosted_history: list[ChatTurn] = Field(default_factory=list, max_length=8)
+    mode: Literal["local", "hosted", "auto", "basic"] = "local"
+    hosted_consent: bool = False
+
+
+@app.get("/api/chat/status")
+async def chat_status():
+    # The credentials, host and model stay on the server.
+    return {"hosted_configured": hosted_config() is not None}
 
 
 @app.post("/api/chat")
 async def local_chat(body: ChatRequest):
+    if body.mode == "basic":
+        raise HTTPException(400, "General Q&A is disabled in basic mode.")
+    if body.mode in ("local", "auto"):
+        try:
+            answer = await asyncio.wait_for(chat_answer(body.question, body.history),
+                                           16 if body.mode == "auto" else 38)
+            return {"answer": answer, "source": "local"}
+        except (httpx.HTTPError, ValueError, TimeoutError):
+            if body.mode == "local":
+                raise HTTPException(503, "Local Q&A model unavailable. Check Ollama setup.")
+            if not body.hosted_consent:
+                raise HTTPException(503, "Local Q&A unavailable. Hosted AI is not authorized.")
+    if not body.hosted_consent:
+        raise HTTPException(403, "Enable hosted text sharing before using hosted Q&A.")
+    if hosted_config() is None:
+        raise HTTPException(503, "Hosted Q&A is not configured on this server.")
     try:
-        return {"answer": await chat_answer(body.question, body.history)}
-    except (httpx.HTTPError, ValueError):
-        raise HTTPException(503, "Local Q&A model unavailable. Check Ollama setup.")
+        # Local app and Q&A history is intentionally never used in a hosted request.
+        answer = await asyncio.wait_for(hosted_answer(body.question, body.hosted_history), 30)
+        return {"answer": answer, "source": "hosted"}
+    except (httpx.HTTPError, ValueError, TimeoutError):
+        raise HTTPException(503, "Hosted Q&A unavailable. Basic commands still work.")
 
 
 class SpeechRequest(BaseModel):

@@ -49,6 +49,7 @@ import {
   type DiscoveryState,
 } from "./onlineState.ts";
 import { choiceIndex, choicePrompt } from "./selection.ts";
+import { chatPayload, resolveChatMode, type ChatTurn } from "./chatMode.ts";
 import "./style.css";
 const pages = [
   "Home",
@@ -91,6 +92,7 @@ function App() {
     [fb, feedback] = stored<Feedback>("feedback", {}),
     [entries, journal] = stored<Entry[]>("journal", []);
   const p = { ...defaults, ...savedPref };
+  const chatMode = resolveChatMode(p.chatMode, p.localChat);
   const [page, go] = useState(0),
     [camera, enable] = useState(false),
     [live, report] = useState("Uncertain"),
@@ -107,9 +109,27 @@ function App() {
     [reply, answer] = useState(""),
     [track, pick] = useState("");
   const [onlineSaved, setOnlineSaved] = stored<Choice[]>("onlineSaved", []);
-  const conversation = useRef<
-    { role: "user" | "assistant"; content: string }[]
-  >([]);
+  const conversation = useRef<ChatTurn[]>([]);
+  const hostedConversation = useRef<ChatTurn[]>([]);
+  const [chatSource, setChatSource] = useState("");
+  const [hostedConfigured, setHostedConfigured] = useState<boolean | null>(
+    null,
+  );
+  useEffect(() => {
+    if (chatMode !== "hosted" && chatMode !== "auto") return;
+    const controller = new AbortController();
+    setHostedConfigured(null);
+    fetch("/api/chat/status", { signal: controller.signal })
+      .then((r) => (r.ok ? r.json() : Promise.reject()))
+      .then((data) => {
+        if (!controller.signal.aborted)
+          setHostedConfigured(data.hosted_configured === true);
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setHostedConfigured(false);
+      });
+    return () => controller.abort();
+  }, [chatMode]);
   const pendingSave = useRef<Choice | null>(null);
   const [choices, setChoices] = useState<Choice[]>([]);
   const [selectedChoice, setSelectedChoice] = useState<Choice | null>(null);
@@ -180,7 +200,15 @@ function App() {
   const showCatalogue =
     page === 2 ? showScreenFallback : page === 3 ? showMusicFallback : true;
   function pref(part: Partial<Pref>) {
-    if (part.localChat !== undefined) conversation.current = [];
+    if (
+      part.localChat !== undefined ||
+      part.chatMode !== undefined ||
+      part.hostedConsent !== undefined
+    ) {
+      conversation.current = [];
+      hostedConversation.current = [];
+      setChatSource("");
+    }
     save({ ...p, ...part });
   }
   function record(name: string, source: string) {
@@ -340,9 +368,10 @@ function App() {
   }, [p.ready, p.online, p.region, target, mode, f.minutes, page, reconnect]);
   function command(input: string, signal: AbortSignal) {
     let q = input.toLowerCase();
+    setChatSource("");
     function respond(s: string) {
       answer(s);
-      if (p.localChat && s)
+      if ((chatMode === "local" || chatMode === "auto") && s)
         conversation.current = [
           ...conversation.current.slice(-6),
           { role: "user", content: input.slice(0, 900) },
@@ -480,30 +509,60 @@ function App() {
     }
     pendingSave.current = null;
     async function generalAnswer() {
-      if (!p.localChat)
+      if (chatMode === "basic")
         return respond(
-          "General questions need the optional local Q&A model. Enable it in Privacy, or ask for a movie or music recommendation.",
+          "General questions need optional AI. Choose Local, Hosted or Automatic under Privacy. Built-in commands still work.",
+        );
+      if (chatMode === "hosted" && !p.hostedConsent)
+        return respond(
+          "Hosted AI needs your explicit permission to send question text. Enable hosted sharing in Privacy first.",
         );
       try {
         const response = await fetch("/api/chat", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            question: input.slice(0, 900),
-            history: conversation.current,
-          }),
-          signal: AbortSignal.any([signal, AbortSignal.timeout(40000)]),
+          body: JSON.stringify(
+            chatPayload(
+              chatMode,
+              p.hostedConsent,
+              input,
+              conversation.current,
+              hostedConversation.current,
+            ),
+          ),
+          signal: AbortSignal.any([signal, AbortSignal.timeout(55000)]),
         });
-        if (!response.ok) throw Error("Model unavailable");
         const data = await response.json();
         if (signal.aborted) return "";
-        if (typeof data.answer !== "string" || !data.answer.trim())
+        if (!response.ok)
+          return respond(
+            typeof data.detail === "string"
+              ? data.detail
+              : "Q&A is unavailable. Built-in commands still work.",
+          );
+        if (
+          typeof data.answer !== "string" ||
+          !data.answer.trim() ||
+          (data.source !== "local" && data.source !== "hosted")
+        )
           throw Error("Invalid response");
+        if (data.source === "hosted") {
+          hostedConversation.current = [
+            ...hostedConversation.current.slice(-6),
+            { role: "user", content: input.slice(0, 900) },
+            { role: "assistant", content: data.answer.slice(0, 900) },
+          ];
+        }
+        setChatSource(
+          data.source === "hosted"
+            ? "Hosted AI · answer may be inaccurate"
+            : "Local AI · answer may be inaccurate",
+        );
         return respond(data.answer);
       } catch {
         if (signal.aborted) return "";
         return respond(
-          "The local Q&A model is unavailable. Check Ollama and try again. Built-in recommendation commands still work.",
+          "Q&A is unavailable. Built-in recommendation commands still work.",
         );
       }
     }
@@ -865,21 +924,75 @@ function App() {
       {field("wakePhrase", "Wake phrase (2–8 English words)")}
       {toggle("wakeChime", "Play a chime when the assistant wakes")}
       {toggle("followup", "Allow hands-free follow-up replies")}
-      {toggle("localChat", "Enable optional local general Q&A (Ollama)")}
-      <p>
-        Only text from this session is sent to the local model. It cannot
-        perform app actions or verify current facts. Responses may be
-        inaccurate.
-      </p>
-      {p.localChat && (
-        <button
-          onClick={() => {
-            conversation.current = [];
-            answer("Local Q&A context cleared.");
+      <label>
+        General Q&A engine
+        <select
+          value={chatMode}
+          onChange={(e) => {
+            voice.stop();
+            pref({
+              chatMode: e.target.value,
+              localChat: false,
+              hostedConsent: false,
+            });
           }}
         >
-          Clear Q&A context
-        </button>
+          <option value="basic">Basic · no AI model required</option>
+          <option value="local">Local AI · Ollama</option>
+          <option value="hosted">
+            Hosted AI · no local language model required
+          </option>
+          <option value="auto">Automatic · local first</option>
+        </select>
+      </label>
+      {(chatMode === "hosted" || chatMode === "auto") && (
+        <>
+          <label className="check">
+            <input
+              type="checkbox"
+              checked={p.hostedConsent}
+              onChange={(e) => {
+                voice.stop();
+                pref({ hostedConsent: e.target.checked });
+              }}
+            />
+            Allow sharing general question text and recent hosted Q&A with the
+            configured server
+          </label>
+          <p role="status">
+            {hostedConfigured === null
+              ? "Checking hosted configuration…"
+              : hostedConfigured
+                ? "Hosted server configured; availability will be checked on request."
+                : "No hosted AI service is configured. Built-in commands remain available."}
+          </p>
+          <p>
+            Hosted AI sends typed or transcribed questions and up to eight prior
+            hosted messages over the internet. Local chat history, recordings,
+            camera frames, journal and API keys are not included. Avoid sharing
+            private information. Hosted processing requires separate permission
+            even in Automatic mode.
+          </p>
+        </>
+      )}
+      {chatMode !== "basic" && (
+        <>
+          <p>
+            AI cannot perform app actions or verify current facts. Responses may
+            be inaccurate.
+          </p>
+          <button
+            onClick={() => {
+              voice.stop();
+              conversation.current = [];
+              hostedConversation.current = [];
+              setChatSource("");
+              answer("Q&A context cleared.");
+            }}
+          >
+            Clear Q&A context
+          </button>
+        </>
       )}
       <p>
         After an answer, listen for up to 15 seconds for a reply, up to five
@@ -1498,6 +1611,9 @@ function App() {
               </p>
             )}
             {reply && page !== 5 && <p role="status">{reply}</p>}
+            {reply && page !== 5 && chatSource && (
+              <small role="status">{chatSource}</small>
+            )}
             {reply && page !== 5 && voice.ttsNote && (
               <small role="status">{voice.ttsNote}</small>
             )}
@@ -1766,6 +1882,7 @@ function App() {
                     : "Tap Listen for one command. Browser speech recognition may send audio to your browser provider."}
                 </p>
                 {voice.controls}
+                {chatSource && <small role="status">{chatSource}</small>}
                 {voice.ttsNote && <small role="status">{voice.ttsNote}</small>}
                 {voice.latency !== null && (
                   <small>Last transcription: {voice.latency} ms</small>

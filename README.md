@@ -164,6 +164,20 @@ Basic app commands are handled by the existing deterministic router even without
 ollama pull qwen3:4b
 ```
 
-Start the local Ollama service, then start Mood Companion normally. Enable **Enable optional local general Q&A (Ollama)** in Privacy. Ask "What is jazz?" or a simple follow-up question. Short session context (up to eight messages) goes only to the loopback model, not to a cloud endpoint; no journal, microphone recordings, camera frames or API keys are passed to Ollama. The model can make mistakes and is not a source for verified movie or music recommendations. It has no tool access: recommendation selection, saving, and opening provider links remain explicit app actions. If Ollama is not installed or unavailable, built-in actions still work. Use Clear Q&A context to remove the context sent with future requests; reload to clear transient voice transcripts.
+Start the local Ollama service, then start Mood Companion normally. Select **Local AI · Ollama** under General Q&A engine in Privacy. Ask "What is jazz?" or a simple follow-up question. Short session context (up to eight messages) goes only to the loopback model, not to a cloud endpoint; no journal, microphone recordings, camera frames or API keys are passed to Ollama. The model can make mistakes and is not a source for verified movie or music recommendations. It has no tool access: recommendation selection, saving, and opening provider links remain explicit app actions. If Ollama is not installed or unavailable, built-in actions still work. Use Clear Q&A context to remove the context sent with future requests; reload to clear transient voice transcripts.
 
-This is the desktop prototype for a future optional local or hosted model architecture. First-run model selection/download, Android runtime integration, and remote service authentication/consent are not implemented. Do not expose this development backend or Ollama directly to the Internet.
+## Hybrid Q&A modes (desktop prototype)
+
+In Privacy → General Q&A engine, select **Basic** (default; no language model), **Local** (Ollama, optional), **Hosted** (no local language model), or **Automatic** (local first, then hosted only if explicitly authorized). Hosted and Automatic require a separate hosted-text-sharing checkbox before any external request. Changing the engine resets permission and both temporary chat histories. Turning off permission stops the active request and clears context; it cannot retract information already received by a remote service.
+
+The operator must configure an authorized, age-appropriate HTTPS chat-completions service and its data-retention policy before enabling live hosted Q&A. The optional server-only variables are:
+
+```env
+HOSTED_CHAT_URL=
+HOSTED_CHAT_MODEL=
+HOSTED_CHAT_TOKEN=
+```
+
+These must be provided by a configured deployment; blanks are intentional. Hosted sends only the current typed/transcribed general question and up to eight previous hosted Q&A messages. Never include raw microphone recordings, camera frames, journal entries, prior local-only history, API keys or device identifiers. The bearer credential is read only by the server and never returned to the browser. The service must accept JSON messages/model and return choices[0].message.content; no model-generated tool calls are executed. The development server restricts requests to loopback. AI output may be wrong, while recommendation actions remain deterministic and use the existing verified catalogues.
+
+If no eligible hosted service is configured or it fails, the built-in app commands remain available. First-run model downloads, hosted deployment/account authentication, Android packaging and production rate limiting/cost controls remain future work. Do not expose this development backend or Ollama directly to the Internet.

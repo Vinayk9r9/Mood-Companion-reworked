@@ -417,7 +417,9 @@ export const defaults = {
   ttsEngine: "browser",
   ttsSmooth: true,
   followup: false,
-  localChat: false,
+  localChat: false, // legacy setting; migrated to chatMode
+  chatMode: "",
+  hostedConsent: false,
   ttsVoice: "af_heart",
   ttsSpeed: 1.0,
   voice: "en-IN",
