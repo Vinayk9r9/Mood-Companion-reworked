@@ -1,14 +1,16 @@
-"""Last.fm discovery, clean catalogue checks and optional YouTube matching."""
+"""MusicBrainz discovery, clean catalogue checks and optional YouTube matching."""
 import asyncio
 import re
+import time
 import unicodedata
 from urllib.parse import urlsplit
 
-LASTFM = "https://ws.audioscrobbler.com/2.0/"
+MUSICBRAINZ = "https://musicbrainz.org/ws/2/recording"
+MB_HEADERS = {"User-Agent": "MoodCompanion/1.0 (https://github.com/Vinayk9r9/Mood-Companion-reworked)"}
 APPLE = "https://itunes.apple.com/search"
 YOUTUBE = "https://www.googleapis.com/youtube/v3/"
 TAGS = {"Happy": "jazz", "Sad": "piano", "Angry": "ambient", "Fearful": "classical",
-        "Disgusted": "acoustic instrumental", "Surprised": "soundtrack", "Neutral": "instrumental"}
+        "Disgusted": "acoustic", "Surprised": "soundtrack", "Neutral": "instrumental"}
 STYLES = {"Ambient": "ambient", "Classical": "classical", "Jazz": "jazz", "Piano": "piano", "Instrumental": "instrumental", "Soundtrack": "soundtrack"}
 
 
@@ -25,10 +27,33 @@ def safe_url(value, domains):
         return False
 
 
-def lastfm_url(value):
-    if isinstance(value, str) and value.startswith("http://"):
-        value = "https://" + value[7:]
-    return value if safe_url(value, {"last.fm", "www.last.fm"}) else None
+class MusicBrainzRateLimiter:
+    """Serialize MusicBrainz requests in the local, single-worker server."""
+    def __init__(self):
+        self.lock = asyncio.Lock()
+        self.next_start = 0.0
+
+    async def fetch(self, fetch, url, params, headers):
+        async with self.lock:
+            await asyncio.sleep(max(0, self.next_start - time.monotonic()))
+            self.next_start = time.monotonic() + 1.05
+            return await fetch(url, params, headers)
+
+
+def recording_candidate(row):
+    identifier = row.get("id", "")
+    title = row.get("title")
+    credits = row.get("artist-credit") or []
+    if not isinstance(identifier, str) or not re.fullmatch(r"[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}", identifier):
+        return None
+    if not isinstance(title, str) or not title.strip() or not isinstance(credits, list):
+        return None
+    if not all(isinstance(credit, dict) and isinstance(credit.get("name"), str) for credit in credits):
+        return None
+    artist = "".join(credit["name"] + str(credit.get("joinphrase") or "") for credit in credits).strip()
+    if not artist:
+        return None
+    return {"title": title, "artist": artist, "musicbrainz": "https://musicbrainz.org/recording/" + identifier}
 
 
 def apple_match(track, rows, minutes):
@@ -38,7 +63,10 @@ def apple_match(track, rows, minutes):
             continue
         if normalized(row.get("trackName", "")) != normalized(title) or normalized(row.get("artistName", "")) != normalized(artist):
             continue
-        seconds = round(row.get("trackTimeMillis", 0) / 1000)
+        duration = row.get("trackTimeMillis")
+        if not isinstance(duration, (int, float)) or not 0 < duration < 86400000:
+            continue
+        seconds = round(duration / 1000)
         if seconds <= 0 or (minutes and seconds > minutes * 60):
             continue
         url = row.get("trackViewUrl")
@@ -70,25 +98,32 @@ def video_matches(track, item, region):
             and not re.search(r"\b(explicit|uncensored)\b|18\+", sn.get("title", ""), re.I))
 
 
-async def discover_music(fetch, last_key, youtube_key, mood, mode, region, style, minutes):
+async def discover_music(fetch, youtube_key, mood, mode, region, style, minutes):
     tag = STYLES.get(style) or (TAGS.get(mood) if mode != "Surprise" else None) or "instrumental"
-    result = await fetch(LASTFM, {"method": "tag.gettoptracks", "tag": tag, "limit": 10,
-                                "api_key": last_key, "format": "json"})
-    if "error" in result:
-        raise ValueError("Last.fm unavailable. Check its API key or try later.")
+    reasons = []
+    try:
+        result = await fetch(MUSICBRAINZ, {"query": f'tag:"{tag}" AND status:official',
+                            "limit": 20, "fmt": "json"}, MB_HEADERS)
+        if "error" in result:
+            raise ValueError("MusicBrainz returned an error")
+    except Exception:
+        result = {}
+        reasons.append("MusicBrainz unavailable.")
     candidates = []
     seen = set()
-    for track in (result.get("tracks") or result.get("toptracks") or {}).get("track", [])[:10]:
-        title, artist = track.get("name"), (track.get("artist") or {}).get("name")
-        url = lastfm_url(track.get("url"))
-        if not isinstance(title, str) or not isinstance(artist, str) or not title.strip() or not artist.strip() or not url:
+    for row in result.get("recordings", [])[:20]:
+        track = recording_candidate(row)
+        if not track:
             continue
-        identity = (normalized(title), normalized(artist))
+        identity = (normalized(track["title"]), normalized(track["artist"]))
         if identity in seen:
             continue
         seen.add(identity)
-        candidates.append({"title": title, "artist": artist, "lastfm": url})
-    sem = asyncio.Semaphore(5)
+        candidates.append(track)
+        if len(candidates) >= 8:
+            break
+
+    sem = asyncio.Semaphore(4)
     async def verify(track):
         async with sem:
             data = await fetch(APPLE, {"term": (track["artist"] + " " + track["title"])[:120],
@@ -96,9 +131,35 @@ async def discover_music(fetch, last_key, youtube_key, mood, mode, region, style
             return apple_match(track, data.get("results", []), minutes)
     checks = await asyncio.gather(*(verify(t) for t in candidates), return_exceptions=True)
     items = [c for c in checks if isinstance(c, dict)][:5]
-    reasons = []
     if any(isinstance(c, Exception) for c in checks):
         reasons.append("Some catalogue verification requests failed.")
+    # Recording tags can be sparse. Try another online source before offline.
+    if not items:
+        try:
+            data = await fetch(APPLE, {"term": tag, "country": region, "entity": "song",
+                                      "explicit": "No", "limit": 25})
+            seen.clear()
+            for row in data.get("results", []):
+                title, artist = row.get("trackName"), row.get("artistName")
+                if not isinstance(title, str) or not title.strip() or not isinstance(artist, str) or not artist.strip():
+                    continue
+                # Search results can be loose; require the style in genre, title or album metadata.
+                if normalized(tag) not in normalized(" ".join(str(row.get(k) or "") for k in
+                        ("primaryGenreName", "trackName", "collectionName"))):
+                    continue
+                identity = (normalized(title), normalized(artist))
+                if identity in seen:
+                    continue
+                item = apple_match({"title": title, "artist": artist, "musicbrainz": None}, [row], minutes)
+                if item:
+                    seen.add(identity)
+                    items.append(item)
+                if len(items) >= 5:
+                    break
+            if items:
+                reasons.append("Showing Apple catalogue search because no matching MusicBrainz tracks were verified.")
+        except Exception:
+            reasons.append("Apple catalogue search unavailable.")
     if youtube_key and items:
         # Limit expensive search requests per discovery and batch video verification.
         async def search(track):

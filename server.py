@@ -9,7 +9,7 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 from vision import predict
 from local_voice import voice_socket
 from tmdb_discovery import discover as discover_tmdb
-from music_discovery import discover_music
+from music_discovery import discover_music, MUSICBRAINZ, MusicBrainzRateLimiter
 
 load_dotenv()
 app = FastAPI()
@@ -153,6 +153,15 @@ async def screen(kind: str, number: int, region: str = country):
     )
 
 
+musicbrainz_limiter = MusicBrainzRateLimiter()
+
+
+async def music_fetch(url, params, headers=None):
+    if url == MUSICBRAINZ:
+        return await musicbrainz_limiter.fetch(fetch, url, params, headers)
+    return await fetch(url, params, headers)
+
+
 @app.get("/api/discover/music")
 async def music_discovery(
     region: str = country,
@@ -162,7 +171,7 @@ async def music_discovery(
     minutes: int = Query(0, ge=0, le=999),
 ):
     try:
-        return await discover_music(fetch, secret("LASTFM_API_KEY"), os.getenv("YOUTUBE_API_KEY", ""), mood, mode, region, style, minutes)
+        return await discover_music(music_fetch, os.getenv("YOUTUBE_API_KEY", ""), mood, mode, region, style, minutes)
     except ValueError as exc:
         raise HTTPException(503, str(exc))
 

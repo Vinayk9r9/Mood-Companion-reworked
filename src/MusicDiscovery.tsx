@@ -11,7 +11,7 @@ export type MusicPick = {
   artist: string;
   seconds: number;
   art: string | null;
-  lastfm: string;
+  musicbrainz: string | null;
   apple: string;
   youtube: string | null;
 };
@@ -73,7 +73,7 @@ export function useMusicDiscovery({
       ? AbortSignal.any([request.signal, signal])
       : request.signal;
     setItems([]);
-    setNote("Discovering tracks from Last.fm…");
+    setNote("Discovering tracks from MusicBrainz…");
     setState("loading");
     try {
       if (navigator.onLine === false) throw Error("No internet connection.");
@@ -156,7 +156,7 @@ export function MusicDiscoveryPanel({
   const [style, setStyle] = useState("");
   return (
     <section className="panel stack" aria-busy={busy}>
-      <h2>Discover music · Last.fm</h2>
+      <h2>Discover music · MusicBrainz</h2>
       <div className="row">
         <label>
           Style{" "}
@@ -179,7 +179,7 @@ export function MusicDiscoveryPanel({
       ) : (
         <div className="grid">
           {items.map((item) => (
-            <article key={item.lastfm}>
+            <article key={item.musicbrainz || item.apple}>
               {item.art && <img className="art" src={item.art} alt="" />}
               <div className="body">
                 <h3>{item.title}</h3>
@@ -191,9 +191,11 @@ export function MusicDiscoveryPanel({
                   <a href={item.apple} target="_blank" rel="noreferrer">
                     Apple Music
                   </a>
-                  <a href={item.lastfm} target="_blank" rel="noreferrer">
-                    Last.fm
-                  </a>
+                  {item.musicbrainz && (
+                    <a href={item.musicbrainz} target="_blank" rel="noreferrer">
+                      MusicBrainz
+                    </a>
+                  )}
                   {item.youtube && (
                     <a href={item.youtube} target="_blank" rel="noreferrer">
                       YouTube match
@@ -206,8 +208,8 @@ export function MusicDiscoveryPanel({
         </div>
       )}
       <small>
-        Discovery: Last.fm. Catalogue metadata: Apple Music. Optional video
-        matches: YouTube. Availability may change.
+        Discovery: MusicBrainz and Apple Music. Catalogue metadata: Apple Music.
+        Optional video matches: YouTube. Availability may change.
       </small>
     </section>
   );

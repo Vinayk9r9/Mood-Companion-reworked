@@ -362,7 +362,9 @@ function App() {
           music.item.title +
             " by " +
             music.item.artist +
-            ". See its Last.fm and Apple Music links" +
+            (music.item.musicbrainz
+              ? ". See its MusicBrainz and Apple Music links"
+              : ". See its Apple Music link") +
             (music.item.youtube
               ? " and matched YouTube video."
               : ". No verified YouTube match."),
@@ -474,7 +476,9 @@ function App() {
           last.current = undefined;
           return respond(
             context +
-              ". From Last.fm, try " +
+              (item.musicbrainz
+                ? ". From MusicBrainz, try "
+                : ". From Apple Music, try ") +
               item.title +
               " by " +
               item.artist +
