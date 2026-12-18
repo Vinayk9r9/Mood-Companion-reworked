@@ -735,7 +735,8 @@ function App() {
             if (
               key === "wake" ||
               key === "autoFinishDictation" ||
-              key === "wakeChime"
+              key === "wakeChime" ||
+              key === "speak"
             ) {
               voice.stop();
               voice.clearTest();
@@ -858,7 +859,51 @@ function App() {
         session.
       </p>
       {toggle("speak", "Read answers aloud")}
-      {field("voice", "Speech language (e.g. en-IN)")}
+      <label>
+        Speech output engine
+        <select
+          value={p.ttsEngine}
+          onChange={(e) => {
+            voice.stop();
+            pref({ ttsEngine: e.target.value });
+          }}
+        >
+          <option value="browser">Browser voice</option>
+          <option value="kokoro">Kokoro neural voice (offline, English)</option>
+        </select>
+      </label>
+      {p.ttsEngine === "kokoro" ? (
+        <label>
+          Neural voice
+          <select
+            value={p.ttsVoice}
+            onChange={(e) => {
+              voice.stop();
+              pref({ ttsVoice: e.target.value });
+            }}
+          >
+            <option value="af_heart">Heart · US English</option>
+            <option value="af_sarah">Sarah · US English</option>
+            <option value="am_michael">Michael · US English</option>
+            <option value="bf_emma">Emma · UK English</option>
+            <option value="bm_george">George · UK English</option>
+          </select>
+        </label>
+      ) : (
+        field("voice", "Speech language (e.g. en-IN)")
+      )}
+      <label>
+        Speaking speed · {p.ttsSpeed.toFixed(2)}×
+        <input
+          type="range"
+          min="0.7"
+          max="1.3"
+          step="0.05"
+          value={p.ttsSpeed}
+          onChange={(e) => pref({ ttsSpeed: Number(e.target.value) })}
+        />
+      </label>
+      {voice.ttsNote && <small role="status">{voice.ttsNote}</small>}
       <p>
         The camera and microphone start only when you enable them. Local voice
         continues while this tab is open, even when minimized; closing or
@@ -1272,6 +1317,10 @@ function App() {
                     <Mic /> Stop voice · {voice.state}
                   </button>
                 )}
+                {(voice.state.startsWith("Speaking") ||
+                  voice.state === "Processing") && (
+                  <button onClick={voice.interrupt}>Interrupt response</button>
+                )}
                 {!voice.on && voice.state.startsWith("Local voice") && (
                   <small role="status">{voice.state}</small>
                 )}
@@ -1321,6 +1370,9 @@ function App() {
               </p>
             )}
             {reply && page !== 5 && <p role="status">{reply}</p>}
+            {reply && page !== 5 && voice.ttsNote && (
+              <small role="status">{voice.ttsNote}</small>
+            )}
             {!!choices.length && (
               <section className="panel stack">
                 <h2>Choose a recommendation</h2>
@@ -1582,6 +1634,7 @@ function App() {
                     : "Tap Listen for one command. Browser speech recognition may send audio to your browser provider."}
                 </p>
                 {voice.controls}
+                {voice.ttsNote && <small role="status">{voice.ttsNote}</small>}
                 {voice.latency !== null && (
                   <small>Last transcription: {voice.latency} ms</small>
                 )}

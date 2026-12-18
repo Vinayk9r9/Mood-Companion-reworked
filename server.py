@@ -1,5 +1,6 @@
 from typing import Literal
-from starlette.responses import Response
+from pydantic import BaseModel, Field
+from starlette.responses import Response, StreamingResponse
 import os, time, cv2, httpx, numpy as np
 from dotenv import load_dotenv
 from fastapi import FastAPI, Request, HTTPException, Query
@@ -8,6 +9,7 @@ from starlette.concurrency import run_in_threadpool
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from vision import predict
 from local_voice import voice_socket
+from local_tts import synthesize, speech_chunks, SAMPLE_RATE
 from tmdb_discovery import discover as discover_tmdb
 from music_discovery import discover_music, MUSICBRAINZ, MusicBrainzRateLimiter
 
@@ -233,6 +235,36 @@ async def events(
         if not e.get("ageRestrictions", {}).get("legalAgeEnforced")
         and e["dates"]["status"]["code"] == "onsale"
     ]
+
+
+class SpeechRequest(BaseModel):
+    text: str = Field(min_length=1, max_length=900)
+    voice: Literal["af_heart", "af_sarah", "am_michael", "bf_emma", "bm_george"] = "af_heart"
+    speed: float = Field(default=1.0, ge=0.7, le=1.3)
+
+
+@app.post("/api/tts")
+async def speak(request: Request, body: SpeechRequest):
+    parts = iter(speech_chunks(body.text))
+    first = next(parts, None)
+    if first is None:
+        raise HTTPException(422, "Enter some text.")
+    # Synthesize the first segment before sending headers so missing models
+    # and dependency failures can trigger a clean browser-voice fallback.
+    try:
+        samples = await run_in_threadpool(synthesize, first, body.voice, body.speed)
+    except Exception as exc:
+        raise HTTPException(503, "Kokoro unavailable. Check the optional voice setup.") from exc
+
+    async def stream():
+        yield samples
+        for part in parts:
+            if await request.is_disconnected():
+                break
+            yield await run_in_threadpool(synthesize, part, body.voice, body.speed)
+
+    return StreamingResponse(stream(), media_type="application/octet-stream",
+                             headers={"X-PCM-Sample-Rate": str(SAMPLE_RATE)})
 
 
 app.websocket("/api/voice")(voice_socket)

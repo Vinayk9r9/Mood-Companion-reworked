@@ -126,3 +126,24 @@ See [the semester report](docs/REPORT.md) for architecture, evidence, limitation
 
 ## Pending acceptance test
 After the recommendation API phase, retest EmotiEffLib with Faster Whisper simultaneously on Windows: verify live mood updates, wake phrase, fresh snapshot in Assistant recommendations, audio cue and automatic standby. This combined test was deferred by the user.
+
+## Follow-up recommendation choices
+
+Ask for music or a movie and the Assistant proposes up to three numbered results. Respond with the number, ordinal or exact title (in hands-free mode, say your wake phrase again first), or click a choice. A selected online recommendation displays its provider links; click to open the provider. The app does not autoplay media or claim a subscription grants playback. Offline choices are marked as unverified. Typed commands and choice buttons stop active local wake listening, as in the existing typed-command behavior; a spoken choice returns to standby.
+
+## Optional Kokoro-82M neural speech (Windows)
+
+Keep Faster Whisper for speech recognition. Kokoro is a separate, optional English text-to-speech engine running on CPU. With the server stopped, run from **D:\Project\Mood-Companion**:
+
+```powershell
+python -m pip install -r requirements-tts.txt
+New-Item -ItemType Directory -Force models/kokoro | Out-Null
+Invoke-WebRequest -Uri "https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.1/kokoro-v1.0.int8.onnx" -OutFile "models/kokoro/kokoro-v1.0.int8.onnx"
+Invoke-WebRequest -Uri "https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.1/voices-v1.0.bin" -OutFile "models/kokoro/voices-v1.0.bin"
+npm.cmd run build
+python -m uvicorn server:app --host 127.0.0.1 --port 8000
+```
+
+Source: [kokoro-onnx](https://github.com/thewh1teagle/kokoro-onnx), model files v1.1. The optional model files are ignored by Git. The app never downloads a model automatically. In Privacy, enable Read answers aloud, choose Kokoro, select a voice and set speaking speed. First try a typed command, then try hands-free listening. The backend generates short English text segments in a worker thread and streams mono 24 kHz PCM to browser playback. The UI displays first audio queued time (includes local HTTP, initial model load and synthesis, not hardware playback latency). The camera and local recognizer remain unchanged; the recognizer's microphone closes during command execution and speech, and standby resumes after a short output tail. Interrupt response stops queued audio and returns a paused local session to standby; Stop voice ends the listening session. Voice recognition cannot hear an interrupt while playback is underway; use the visible button. Browser fallback in Kokoro mode is limited to a voice marked local by the browser, otherwise text remains available. Mid-stream failures do not replay the full response. An in-progress ONNX segment may finish in the worker even after interruption; no new segments are requested. No audio files are saved.
+
+Acceptance test: compare first audio queued time on the first and second command; enable camera and local Whisper (with explicit permissions), then repeat the same commands. Record camera inference and Whisper transcription latencies before and during speech, and check automatic standby, interrupt, rate/voice selection, and no self-trigger. Real model inference, Windows audio output, and combined performance require local testing.

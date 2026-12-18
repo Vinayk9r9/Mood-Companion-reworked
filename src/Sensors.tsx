@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Camera, Mic, Square, Pause, VolumeX } from "lucide-react";
+import { playNeural, NeuralVoiceError } from "./NeuralVoice.ts";
 import { Tracker, type Scores, type Pref } from "./core.ts";
 export function CameraPanel({
   active,
@@ -264,6 +265,8 @@ export function useVoice(
     socket = useRef<WebSocket | null>(null),
     pendingCommand = useRef<AbortController | null>(null),
     audioContext = useRef<AudioContext | null>(null),
+    pausedSocket = useRef<WebSocket | null>(null),
+    [ttsNote, setTtsNote] = useState(""),
     [state, status] = useState("Idle"),
     [log, setLog] = useState<string[]>([]),
     [on, setOn] = useState(false),
@@ -289,6 +292,7 @@ export function useVoice(
   function stop() {
     pendingCommand.current?.abort();
     pendingCommand.current = null;
+    pausedSocket.current = null;
     const r = rec.current,
       ws = socket.current;
     rec.current = null;
@@ -307,64 +311,133 @@ export function useVoice(
   function stopBrowser() {
     if (!socket.current) stop();
   }
+  function unlockAudio() {
+    try {
+      const ctx = audioContext.current || new AudioContext();
+      audioContext.current = ctx;
+      if (ctx.state === "suspended") void ctx.resume().catch(() => {});
+    } catch {}
+  }
+  function resumeLocal(local: WebSocket) {
+    if (socket.current !== local || local.readyState !== WebSocket.OPEN) return;
+    status("Returning to standby");
+    // Let the physical speaker output tail decay before reopening the mic.
+    setTimeout(() => {
+      if (
+        socket.current === local &&
+        local.readyState === WebSocket.OPEN &&
+        !pendingCommand.current
+      )
+        local.send("resume");
+    }, 150);
+  }
+  function interrupt() {
+    const local = pausedSocket.current;
+    pendingCommand.current?.abort();
+    pendingCommand.current = null;
+    pausedSocket.current = null;
+    window.speechSynthesis?.cancel();
+    if (local) resumeLocal(local);
+    else status(rec.current ? "Listening" : "Idle");
+  }
   async function send(q: string, local?: WebSocket) {
     if (!q.trim()) return;
-    // A typed command must not speak into an active local microphone.
+    // Typed commands stop an existing local mic session before speech.
     if (!local && socket.current) stop();
+    if (
+      !local &&
+      settings.current.speak &&
+      settings.current.ttsEngine === "kokoro"
+    )
+      unlockAudio();
     status("Processing");
+    setTtsNote("");
     pendingCommand.current?.abort();
+    window.speechSynthesis?.cancel();
     const controller = new AbortController();
     pendingCommand.current = controller;
+    pausedSocket.current = local || null;
     let answer: string;
     try {
-      const result = latest.current(q, controller.signal);
-      if (typeof result === "string") {
-        answer = result;
-      } else {
-        answer = await result;
-        if (controller.signal.aborted || pendingCommand.current !== controller)
-          return;
-      }
+      answer = await latest.current(q, controller.signal);
+      if (controller.signal.aborted || pendingCommand.current !== controller)
+        return;
     } catch {
       if (controller.signal.aborted) return;
-      answer = "The online request failed. Please try again.";
+      answer = "The request failed. Please try again.";
     }
     setLog((l) => [...l.slice(-98), "You · " + q, "Companion · " + answer]);
     if (local && socket.current !== local) return;
-    if (pendingCommand.current === controller) pendingCommand.current = null;
     function done() {
-      if (local) {
-        if (socket.current === local && local.readyState === WebSocket.OPEN) {
-          status("Returning to standby");
-          local.send("resume");
-        }
-      } else status(rec.current ? "Listening" : "Idle");
+      if (pendingCommand.current !== controller) return;
+      pendingCommand.current = null;
+      pausedSocket.current = null;
+      if (local) resumeLocal(local);
+      else status("Idle");
     }
     if (
-      settings.current.speak &&
-      window.speechSynthesis &&
-      !/stop (listening|speaking|talking)/i.test(q)
+      !settings.current.speak ||
+      /stop (listening|speaking|talking)/i.test(q)
     ) {
-      window.speechSynthesis.cancel();
-      const u = new SpeechSynthesisUtterance(answer);
-      u.lang = settings.current.voice;
-      // Prefer a local speech voice if the browser makes one available.
-      const voices = window.speechSynthesis.getVoices();
-      if (local) {
-        const voice =
-          voices.find((v) => v.localService && v.lang === u.lang) ||
-          voices.find((v) => v.localService && v.lang.startsWith("en"));
-        if (!voice) {
+      done();
+      return;
+    }
+    // Stop browser recognition before any speech output.
+    const r = rec.current;
+    if (r) {
+      rec.current = null;
+      r.abort();
+      setOn(false);
+    }
+    status("Speaking · microphone paused");
+    const config = settings.current;
+    if (config.ttsEngine === "kokoro") {
+      const ctx = audioContext.current;
+      try {
+        if (!ctx) throw new NeuralVoiceError(false);
+        await playNeural(
+          ctx,
+          answer,
+          config.ttsVoice,
+          config.ttsSpeed,
+          controller.signal,
+          (ms) => setTtsNote("Kokoro first audio queued: " + ms + " ms"),
+        );
+        done();
+        return;
+      } catch (error) {
+        if (controller.signal.aborted) return;
+        if (error instanceof NeuralVoiceError && error.started) {
+          setTtsNote(
+            "Kokoro audio interrupted. Text response remains available.",
+          );
           done();
           return;
         }
-        u.voice = voice;
-        u.lang = voice.lang;
+        setTtsNote("Kokoro unavailable · trying local browser voice.");
       }
-      status("Speaking · microphone paused");
-      u.onend = u.onerror = done;
-      window.speechSynthesis.speak(u);
-    } else done();
+    }
+    if (!window.speechSynthesis) {
+      done();
+      return;
+    }
+    const u = new SpeechSynthesisUtterance(answer);
+    u.lang = config.voice;
+    u.rate = config.ttsSpeed;
+    if (local || config.ttsEngine === "kokoro") {
+      const voices = window.speechSynthesis.getVoices();
+      const voice =
+        voices.find((v) => v.localService && v.lang === u.lang) ||
+        voices.find((v) => v.localService && v.lang.startsWith("en"));
+      if (!voice) {
+        done();
+        return;
+      }
+      u.voice = voice;
+      u.lang = voice.lang;
+    }
+    u.onend = u.onerror = done;
+    window.speechSynthesis.speak(u);
   }
   // Original two-note tone, generated locally. No sound files or network calls.
   function playWakeChime(): Promise<void> {
@@ -399,15 +472,8 @@ export function useVoice(
       return;
     }
     // Unlock audio from the explicit Start listening click, not a later socket event.
-    if (!test && !dictate && p.wakeChime) {
-      try {
-        const ctx = new AudioContext();
-        audioContext.current = ctx;
-        void ctx.resume().catch(() => {});
-      } catch {
-        // Visual wake status still works on browsers without Web Audio.
-      }
-    }
+    if (!test && !dictate && (p.wakeChime || p.ttsEngine === "kokoro"))
+      unlockAudio();
     setTestResult(null);
     setLatency(null);
     const ws = new WebSocket("ws://" + location.host + "/api/voice");
@@ -482,6 +548,7 @@ export function useVoice(
   function start() {
     stop();
     if (p.wake) return startLocal();
+    if (p.speak && p.ttsEngine === "kokoro") unlockAudio();
     const R =
       (window as any).SpeechRecognition ||
       (window as any).webkitSpeechRecognition;
@@ -528,6 +595,7 @@ export function useVoice(
     state,
     send,
     stop,
+    interrupt,
     stopBrowser,
     validWake,
     testResult,
@@ -538,6 +606,7 @@ export function useVoice(
     },
     log,
     latency,
+    ttsNote,
     dictating: dictation,
     dictationControls: (
       <div className="row">
@@ -591,7 +660,14 @@ export function useVoice(
         {(on || state.startsWith("Speaking")) && (
           <>
             <span className="wave">▎▍▊▍▎</span>
-            <button onClick={stop} aria-label="Interrupt">
+            <button
+              onClick={
+                state.startsWith("Speaking") || state === "Processing"
+                  ? interrupt
+                  : stop
+              }
+              aria-label="Interrupt"
+            >
               <VolumeX />
             </button>
           </>

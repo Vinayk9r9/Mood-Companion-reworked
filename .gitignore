@@ -32,3 +32,6 @@ Thumbs.db
 models/vosk-model*/
 models/faster-whisper*/
 models/emotiefflib/
+
+# Optional neural voice model
+models/kokoro/
