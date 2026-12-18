@@ -28,6 +28,7 @@ import {
   rank,
   colors,
   moods,
+  currentMood,
   type Pref,
   type Feedback,
   type Meta,
@@ -90,20 +91,45 @@ function App() {
     [reply, answer] = useState(""),
     [track, pick] = useState("");
   const last = useRef<Item | undefined>(undefined);
-  const mood = manual || snap.name,
+  const autoMood = currentMood("", camera, live),
+    current = currentMood(manual, camera, live),
+    mood = manual || snap.name,
     target = mode === "Change" ? goal : mood,
     date = new Date(now);
   function pref(part: Partial<Pref>) {
     save({ ...p, ...part });
   }
   function record(name: string, source: string) {
-    if (p.history && name !== "Uncertain")
-      journal([{ date: Date.now(), mood: name, source, note: "" }, ...entries]);
+    if (p.history && name && name !== "Uncertain")
+      journal((old) => [
+        { date: Date.now(), mood: name, source, note: "" },
+        ...old,
+      ]);
   }
   function confirmMood(name: string) {
     setManual(name);
     snapshot({ name: "Uncertain", until: 0 });
     record(name, "Confirmed");
+  }
+  // Capture fresh context for a new recommendation request, but keep the
+  // browsing snapshot stable while inspecting the resulting picks.
+  function captureCurrentMood() {
+    if (!manual) {
+      snapshot({
+        name: current.name,
+        until: camera ? Date.now() + p.hold * 60000 : 0,
+      });
+      if (current.source === "camera" && current.name !== snap.name)
+        record(current.name, "Estimated");
+    }
+    return current.name;
+  }
+  function moodDescription() {
+    return current.source === "manual"
+      ? "Selected mood: " + current.name
+      : current.source === "camera"
+        ? "Current camera estimate: " + current.name
+        : "No confident current mood estimate";
   }
   useEffect(() => {
     const id = setInterval(() => clock(Date.now()), 1000);
@@ -180,9 +206,14 @@ function App() {
       nav(6);
       return respond("Here is your journal.");
     }
-    if (/express|how.*feel|current mood/.test(q))
+    const wantsRecommendation =
+      /recommend|suggest|find|pick|movie|music|song|film|watch|activit|play |listen/.test(
+        q,
+      );
+    if (!wantsRecommendation && /express|how.*feel|current mood/.test(q))
       return respond(
-        "Camera estimate: " + live + ". Recommendations use " + mood + ".",
+        moodDescription() +
+          ". New recommendations use this context unless you select a different mood or goal.",
       );
     if (/change.*mood/.test(q)) {
       modeSet("Change");
@@ -213,7 +244,7 @@ function App() {
           ? 2
           : 0;
     let minutes = Number(q.match(/(\d+)\s*min/)?.[1] || 0);
-    if (!pageId && !minutes)
+    if (!pageId && !minutes && !wantsRecommendation)
       return respond(
         "Try “Recommend a movie”, “Show my history” or “Play relaxing music”.",
       );
@@ -226,16 +257,30 @@ function App() {
           ? "Ambient"
           : "",
     };
+    const freshMood = captureCurrentMood();
+    const requestTarget = mode === "Change" ? goal : freshMood;
+    const context =
+      mode === "Change" ? "Target mood: " + goal : moodDescription();
     nav(pageId);
     filter(next);
-    let i = rank(p, next, fb, meta, target, mode, seed, date.getHours()).find(
+    let i = rank(
+      p,
+      next,
+      fb,
+      meta,
+      requestTarget,
+      mode,
+      seed,
+      date.getHours(),
+    ).find(
       (i) => !pageId || (pageId === 2 ? screen(i) : i.kind === pages[pageId]),
     );
     last.current = i;
     if (i && pageId === 3) pick(i.title + " " + i.artist);
     return respond(
       i
-        ? "Try " +
+        ? context +
+            ". Try " +
             i.title +
             ". " +
             i.why +
@@ -244,7 +289,7 @@ function App() {
               : /near me/.test(q)
                 ? ". Use online event search for nearby listings."
                 : "")
-        : "Nothing fits. Try a longer time.",
+        : context + ". Nothing fits. Try a longer time.",
     );
   }
   const voice = useVoice(p, command, (text) =>
@@ -439,7 +484,7 @@ function App() {
       {field("region", "Country code · e.g. IN")}
       {field("city", "City · optional")}
       <label>
-        Keep a camera mood for
+        Hold recommendation snapshot for
         <select
           value={p.hold}
           onChange={(e) => pref({ hold: +e.target.value })}
@@ -623,7 +668,7 @@ function App() {
       <label>
         Mood
         <select value={manual} onChange={(e) => confirmMood(e.target.value)}>
-          <option value="">Auto · {snap.name}</option>
+          <option value="">Auto · {autoMood.name}</option>
           {moods.map((m) => (
             <option key={m}>{m}</option>
           ))}
@@ -660,7 +705,12 @@ function App() {
           onChange={(e) => filter({ ...f, minutes: +e.target.value })}
         />
       </label>
-      <button onClick={() => shuffle(seed + 1)}>
+      <button
+        onClick={() => {
+          captureCurrentMood();
+          shuffle(seed + 1);
+        }}
+      >
         <RefreshCw />
         Refresh
       </button>
@@ -807,13 +857,18 @@ function App() {
             {page < 5 && controls}
             {page < 5 && (
               <p>
-                {manual
-                  ? "Manually selected"
-                  : snap.until
-                    ? "Snapshot held until " +
-                      new Date(snap.until).toLocaleTimeString()
-                    : "Pick a mood or enable the camera."}{" "}
-                {camera && "Live estimate · " + live}
+                {moodDescription()}.{" "}
+                {mode === "Change"
+                  ? "Recommendations target " + goal + "."
+                  : manual
+                    ? "Recommendations use your selection."
+                    : snap.until
+                      ? "Recommendations held at " +
+                        snap.name +
+                        " until " +
+                        new Date(snap.until).toLocaleTimeString() +
+                        "."
+                      : "Recommendations are not mood-filtered."}
               </p>
             )}
             {reply && page !== 5 && <p role="status">{reply}</p>}
@@ -977,6 +1032,12 @@ function App() {
             )}
             {page === 5 && (
               <div className="panel stack">
+                <p>
+                  {moodDescription()}.{" "}
+                  {mode === "Change"
+                    ? "Recommendations target " + goal + "."
+                    : "New recommendations use the latest available mood."}
+                </p>
                 <p>
                   {p.wake
                     ? `Local microphone stays active until stopped or the tab closes. Say “${p.wakePhrase}” followed by your command, or say the phrase, wait for ${p.wakeChime ? "the chime" : "the Awake indicator"}, then speak within 8 seconds. Only enable it when everyone nearby agrees. Audio stays on this PC.`

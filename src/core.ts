@@ -10,6 +10,14 @@ export const colors = {
 };
 export const moods = Object.keys(colors);
 export type Scores = Record<string, number>;
+// A camera reading is a tentative expression estimate, never a confirmed mood.
+export function currentMood(manual: string, camera: boolean, live: string) {
+  if (manual) return { name: manual, source: "manual" as const };
+  if (camera && live !== "Uncertain")
+    return { name: live, source: "camera" as const };
+  return { name: "Uncertain", source: "none" as const };
+}
+
 export class Tracker {
   average: Scores = {};
   last = "";
