@@ -42,9 +42,31 @@ Set-Location 'D:\Project\Mood-Companion'
 - Explore offline, then choose a mood. Auto uses a stable camera snapshot. Any manual choice overrides it until you choose Auto again. Select Change to choose a different goal. Surprise varies discovery. Minutes caps estimated duration. Refresh changes ordering within the ranked results.
 - Live monitor requests video only after you enable it. Use it alone and face soft light. Check the outline and seven scores. Relax your face for a few readings and optionally calibrate. Pause releases the camera. Turning it off resets calibration. An existing snapshot can remain until its timer expires. Set a manual mood to override it.
 - Use Details & links to open a provider. The four icons save, like, dislike and hide. Restore hidden items under Saved. On small screens swipe the navigation bar sideways.
-- Assistant accepts text or browser dictation. Try “Find something funny to watch”, then “Where can I watch this movie?” or “Show my mood history”. Enable speech output or wake mode in Privacy before listening. In wake mode use one utterance such as “Hey Mood Companion, recommend a movie”. A browser may end a listening session. Tap Listen again. To interrupt use the stop control.
+- Assistant accepts text or browser dictation. Try “Find something funny to watch”, then “Where can I watch this movie?” or “Show my mood history”. Enable speech output in Privacy if desired. For always-listening offline mode, follow the optional setup below. Browser dictation is still available with wake mode off.
 - Journal is opt-in. Enable before a check-in, then select a mood, add notes and export JSON. A calendar field selects a date. Clear entries deletes journal data. Erase all local data clears this app's settings and feedback too. Exported files are separate.
 - Preferences accepts comma-separated genres, languages and subscription names. Use a two-letter region such as IN. Offline artwork is illustrative. Music and TV durations are approximate.
+
+## Optional offline continuous voice (Windows)
+
+With the local server stopped, install the additional dependencies from PowerShell in **D:\Project\Mood-Companion**:
+
+```powershell
+.\.venv\Scripts\python.exe -m pip install -r requirements-voice.txt
+```
+
+Download `vosk-model-small-en-us-0.15` from the [official Vosk models page](https://alphacephei.com/vosk/models). Extract its folder into `models` so `models/vosk-model-small-en-us-0.15/am` exists. The model is not committed to Git. An alternative installed English model can be selected with the `VOSK_MODEL_PATH` environment variable.
+
+Rebuild with `npm.cmd ci` and `npm.cmd run build`, then start the server normally. Use the loopback URL; do not expose the service to other computers.
+
+1. Open Privacy, choose **Use offline continuous wake-phrase mode**, and enter a distinctive 2–8-word English phrase such as "Hello Blue Sky". Enable **Read answers aloud** if desired.
+2. Go to Assistant and click **Start local listening**. This explicitly activates the Windows default input device for that session only. Make sure nearby people consent.
+3. Wait for standby, then say "Hello Blue Sky, recommend a movie", or say the wake phrase alone and follow it with a command within eight seconds.
+4. The existing command handler executes the request. Microphone capture pauses while the assistant processes and speaks, and then returns to standby.
+5. Minimize the browser or navigate within the app; listening continues while the tab and local server remain running. Use **Stop voice** in the header or **Stop listening** on Assistant (or say the wake phrase followed by "stop listening"). Changing the phrase, closing/reloading the tab, or stopping the server ends the session. There is no auto-start.
+
+Vosk recognizes English speech locally using the supplied model and matches the wake phrase at the beginning of a finalized utterance. Background speech is processed in memory, not recorded, uploaded or added to the transcript. Only commands after the phrase reach the UI. Recognition depends on the vocabulary, accent, room noise and Windows microphone permissions. The existing English command grammar is unchanged. Local mode uses a browser voice marked local for speech output; if no such voice is available, it still shows the text response. For cloud/browser dictation, turn off wake mode.
+
+Automated checks: `npm.cmd test` and `.\.venv\Scripts\python.exe -m unittest discover tests`. Check actual microphone recognition, minimized-window operation, repeated commands, and release on stop on your Windows device.
 
 ## Optional providers
 

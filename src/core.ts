@@ -399,6 +399,7 @@ export const defaults = {
   history: false,
   online: false,
   wake: false,
+  wakePhrase: "Hey Mood Companion",
   speak: false,
   voice: "en-IN",
   hold: 10,

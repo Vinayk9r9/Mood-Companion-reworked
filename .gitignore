@@ -27,3 +27,6 @@ dist/
 # Operating system files
 .DS_Store
 Thumbs.db
+
+# Optional downloaded speech models
+models/vosk-model*/

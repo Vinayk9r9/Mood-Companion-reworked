@@ -1,0 +1,78 @@
+import json
+import unittest
+from unittest.mock import patch
+from fastapi.testclient import TestClient
+from starlette.websockets import WebSocketDisconnect
+from local_voice import WakePhrase
+from server import app
+
+
+class VoiceTests(unittest.TestCase):
+    def test_custom_phrase(self):
+        wake = WakePhrase("Hey Blue Sky")
+        self.assertIsNone(wake.accept("recommend a movie", 1))
+        self.assertIsNone(wake.accept("hey blue skyline", 2))
+        self.assertEqual(wake.accept("HEY BLUE SKY, recommend a movie", 3), "recommend a movie")
+        self.assertIsNone(wake.accept("hey blue sky", 4))
+        self.assertEqual(wake.accept("play music", 5), "play music")
+        self.assertIsNone(wake.accept("play music", 6))
+        wake.accept("hey blue sky", 7)
+        self.assertIsNone(wake.accept("play music", 16))
+
+    def test_origin_and_opt_in(self):
+        with TestClient(app) as client, patch("local_voice.open_recognizer") as mic:
+            with self.assertRaises(WebSocketDisconnect):
+                with client.websocket_connect("/api/voice", headers={"origin": "https://other.test"}):
+                    pass
+            with client.websocket_connect("/api/voice", headers={"origin": "http://testserver"}) as ws:
+                ws.send_json({"phrase": "hey sky"})
+                self.assertIn("error", ws.receive_json())
+            mic.assert_not_called()
+
+    def test_session_releases_microphone_and_resumes(self):
+        transcripts = iter(["background words", "hello sky", "recommend a movie", "hello sky play music"])
+        opened, closed = [], []
+
+        class Stream:
+            active = True
+            def __init__(self, callback, **kwargs):
+                self.callback = callback
+            def __enter__(self):
+                opened.append(1)
+                for _ in range(3 if len(opened) == 1 else 1):
+                    self.callback(b"dummy", 0, None, None)
+                return self
+            def __exit__(self, *args):
+                closed.append(1)
+
+        class Rec:
+            def AcceptWaveform(self, data):
+                return True
+            def Result(self):
+                return json.dumps({"text": next(transcripts)})
+            def Reset(self):
+                pass
+
+        class Device:
+            RawInputStream = Stream
+
+        with TestClient(app) as client, patch("local_voice.open_recognizer", return_value=(Device, Rec(), 16000)):
+            with client.websocket_connect("/api/voice", headers={"origin": "http://testserver"}) as ws:
+                ws.send_json({"enable": True, "phrase": "hello sky"})
+                self.assertIn("Loading", ws.receive_json()["state"])
+                self.assertIn("Standby", ws.receive_json()["state"])
+                self.assertIn("Awake", ws.receive_json()["state"])
+                self.assertEqual(ws.receive_json()["command"], "recommend a movie")
+                self.assertEqual(len(closed), 1)
+                ws.send_text("resume")
+                self.assertIn("Standby", ws.receive_json()["state"])
+                self.assertEqual(ws.receive_json()["command"], "play music")
+                self.assertEqual(len(closed), 2)
+        self.assertEqual(opened, closed)
+
+    def test_missing_model(self):
+        with TestClient(app) as client, patch("local_voice.open_recognizer", side_effect=ValueError("Vosk model missing")):
+            with client.websocket_connect("/api/voice", headers={"origin": "http://testserver"}) as ws:
+                ws.send_json({"enable": True, "phrase": "hello sky"})
+                ws.receive_json()
+                self.assertIn("model missing", ws.receive_json()["error"])

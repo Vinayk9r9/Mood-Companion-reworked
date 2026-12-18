@@ -70,9 +70,10 @@ function stored<T>(key: string, initial: T) {
 }
 const screen = (i: Item) => !!i.year;
 function App() {
-  const [p, save] = stored("preferences", defaults),
+  const [savedPref, save] = stored("preferences", defaults),
     [fb, feedback] = stored<Feedback>("feedback", {}),
     [entries, journal] = stored<Entry[]>("journal", []);
+  const p = { ...defaults, ...savedPref };
   const [page, go] = useState(0),
     [camera, enable] = useState(false),
     [live, report] = useState("Uncertain"),
@@ -251,7 +252,7 @@ function App() {
     function off() {
       if (document.hidden) {
         enable(false);
-        voice.stop();
+        voice.stopBrowser();
       }
     }
     document.addEventListener("visibilitychange", off);
@@ -267,14 +268,15 @@ function App() {
         <input
           value={String(p[key])}
           maxLength={key === "region" ? 2 : 80}
-          onChange={(e) =>
+          onChange={(e) => {
+            if (key === "wakePhrase") voice.stop();
             pref({
               [key]:
                 key === "region"
                   ? e.target.value.toUpperCase()
                   : e.target.value,
-            })
-          }
+            });
+          }}
         />
       </label>
     );
@@ -305,14 +307,21 @@ function App() {
         local. External links and speech recognition may still use the network.
       </p>
       {toggle("light", "Light theme")}
-      {toggle("wake", "Require “Hey Mood Companion” while listening")}
+      {toggle("wake", "Use offline continuous wake-phrase mode")}
+      {field("wakePhrase", "Wake phrase (2–8 English words)")}
+      <p>
+        Choose a distinctive phrase, then start local listening in Assistant.
+        Changing the phrase stops the current session.
+      </p>
       {toggle("speak", "Read answers aloud")}
       {field("voice", "Speech language (e.g. en-IN)")}
       <p>
-        The camera and microphone start only when you enable them. Switching
-        tabs stops both. Browser speech services may upload audio. Local
-        preferences, saves and journal entries are visible to anyone using this
-        browser profile.
+        The camera and microphone start only when you enable them. Local voice
+        continues while this tab is open, even when minimized; closing or
+        reloading stops it. Switching tabs stops camera and browser dictation.
+        Local voice processes audio in memory on this PC. Browser dictation may
+        upload audio. Local preferences, saves and journal entries are visible
+        to anyone using this browser profile.
       </p>
     </div>
   );
@@ -653,10 +662,13 @@ function App() {
                     Stop camera
                   </button>
                 )}
-                {(voice.on || voice.state === "Speaking") && (
+                {(voice.on || voice.state.startsWith("Speaking")) && (
                   <button className="active" onClick={voice.stop}>
-                    Stop · {voice.state}
+                    <Mic /> Stop voice · {voice.state}
                   </button>
+                )}
+                {!voice.on && voice.state.startsWith("Local voice") && (
+                  <small role="status">{voice.state}</small>
                 )}
                 <button
                   aria-label="Toggle theme"
@@ -860,10 +872,9 @@ function App() {
             {page === 5 && (
               <div className="panel stack">
                 <p>
-                  Speech recognition may send audio to your browser provider.{" "}
                   {p.wake
-                    ? "Say “Hey Mood Companion” before each request in this session."
-                    : "Tap Listen for one command."}
+                    ? `Local microphone stays active until stopped or the tab closes. Say “${p.wakePhrase}” followed by your command, or say the phrase and then speak within 8 seconds. Only enable it when everyone nearby agrees. Audio stays on this PC.`
+                    : "Tap Listen for one command. Browser speech recognition may send audio to your browser provider."}
                 </p>
                 {voice.controls}
                 {ask}

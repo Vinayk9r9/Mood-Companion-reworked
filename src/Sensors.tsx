@@ -199,39 +199,108 @@ export function CameraPanel({
 }
 export function useVoice(p: Pref, run: (q: string) => string) {
   const rec = useRef<any>(null),
+    socket = useRef<WebSocket | null>(null),
     [state, status] = useState("Idle"),
     [log, setLog] = useState<string[]>([]),
     [on, setOn] = useState(false);
-  const latest = useRef(run);
+  const latest = useRef(run),
+    settings = useRef(p);
   latest.current = run;
+  settings.current = p;
+
   function stop() {
-    const r = rec.current;
+    const r = rec.current,
+      ws = socket.current;
     rec.current = null;
+    socket.current = null;
     r?.abort();
+    ws?.close();
     window.speechSynthesis?.cancel();
     status("Idle");
     setOn(false);
   }
-  function send(q: string) {
+  function stopBrowser() {
+    if (!socket.current) stop();
+  }
+  function send(q: string, local?: WebSocket) {
     if (!q.trim()) return;
+    // A typed command must not speak into an active local microphone.
+    if (!local && socket.current) stop();
     status("Processing");
-    let answer = latest.current(q);
-    setLog((l) => [...l, "You · " + q, "Companion · " + answer]);
+    const answer = latest.current(q);
+    setLog((l) => [...l.slice(-98), "You · " + q, "Companion · " + answer]);
+    if (local && socket.current !== local) return;
+    function done() {
+      if (local) {
+        if (socket.current === local && local.readyState === WebSocket.OPEN) {
+          status("Returning to standby");
+          local.send("resume");
+        }
+      } else status(rec.current ? "Listening" : "Idle");
+    }
     if (
-      p.speak &&
+      settings.current.speak &&
       window.speechSynthesis &&
       !/stop (listening|speaking|talking)/i.test(q)
     ) {
       window.speechSynthesis.cancel();
       const u = new SpeechSynthesisUtterance(answer);
-      u.lang = p.voice;
-      status("Speaking");
-      u.onend = u.onerror = () => status(rec.current ? "Listening" : "Idle");
+      u.lang = settings.current.voice;
+      // Prefer a local speech voice if the browser makes one available.
+      const voices = window.speechSynthesis.getVoices();
+      if (local) {
+        const voice =
+          voices.find((v) => v.localService && v.lang === u.lang) ||
+          voices.find((v) => v.localService && v.lang.startsWith("en"));
+        if (!voice) {
+          done();
+          return;
+        }
+        u.voice = voice;
+        u.lang = voice.lang;
+      }
+      status("Speaking · microphone paused");
+      u.onend = u.onerror = done;
       window.speechSynthesis.speak(u);
-    } else status(rec.current ? "Listening" : "Idle");
+    } else done();
+  }
+  function startLocal() {
+    const phrase = (p.wakePhrase || "").trim();
+    if (!/^[a-zA-Z]+(?: +[a-zA-Z]+){1,7}$/.test(phrase)) {
+      status("Enter 2–8 English words in Voice settings.");
+      return;
+    }
+    const ws = new WebSocket("ws://" + location.host + "/api/voice");
+    socket.current = ws;
+    setOn(true);
+    status("Connecting to local voice service");
+    ws.onopen = () => {
+      if (socket.current === ws)
+        ws.send(JSON.stringify({ enable: true, phrase }));
+    };
+    ws.onmessage = (event) => {
+      if (socket.current !== ws) return;
+      const data = JSON.parse(event.data);
+      if (data.error) {
+        stop();
+        status(data.error);
+      } else if (data.command) send(data.command, ws);
+      else if (data.state) status(data.state);
+    };
+    ws.onerror = () => {
+      if (socket.current !== ws) return;
+      stop();
+      status("Local voice unavailable · check setup in README");
+    };
+    ws.onclose = () => {
+      if (socket.current !== ws) return;
+      stop();
+      status("Local voice disconnected · microphone off");
+    };
   }
   function start() {
     stop();
+    if (p.wake) return startLocal();
     const R =
       (window as any).SpeechRecognition ||
       (window as any).webkitSpeechRecognition;
@@ -239,12 +308,10 @@ export function useVoice(p: Pref, run: (q: string) => string) {
     const r = new R();
     rec.current = r;
     r.lang = p.voice;
-    r.continuous = p.wake;
+    r.continuous = false;
     r.onresult = (e: any) => {
       if (rec.current !== r || window.speechSynthesis?.speaking) return;
-      const q = e.results[e.resultIndex][0].transcript.trim();
-      if (!p.wake || /^hey[, ]+mood companion|stop listening/i.test(q))
-        send(q.replace(/^hey[, ]+mood companion[, ]*/i, ""));
+      send(e.results[e.resultIndex][0].transcript.trim());
     };
     r.onerror = (e: any) => {
       if (rec.current === r) {
@@ -262,27 +329,34 @@ export function useVoice(p: Pref, run: (q: string) => string) {
     try {
       r.start();
       setOn(true);
-      status(p.wake ? "Listening for wake phrase" : "Listening");
+      status("Listening");
     } catch {
       stop();
       status("Mic unavailable");
     }
   }
-  useEffect(() => stop, []);
+  useEffect(() => {
+    window.addEventListener("pagehide", stop);
+    return () => {
+      window.removeEventListener("pagehide", stop);
+      stop();
+    };
+  }, []);
   return {
     on,
     state,
     send,
     stop,
+    stopBrowser,
     log,
     controls: (
       <div className="row">
         <button className="primary" onClick={on ? stop : start}>
           <Mic />
-          {on ? "Stop listening" : "Listen"}
+          {on ? "Stop listening" : p.wake ? "Start local listening" : "Listen"}
         </button>
         <span aria-live="polite">{state}</span>
-        {(on || state === "Speaking") && (
+        {(on || state.startsWith("Speaking")) && (
           <>
             <span className="wave">▎▍▊▍▎</span>
             <button onClick={stop} aria-label="Interrupt">

@@ -6,6 +6,7 @@ from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from vision import predict
+from local_voice import voice_socket
 
 load_dotenv()
 app = FastAPI()
@@ -194,5 +195,7 @@ async def events(
         and e["dates"]["status"]["code"] == "onsale"
     ]
 
+
+app.websocket("/api/voice")(voice_socket)
 
 app.mount("/", StaticFiles(directory="dist", html=True, check_dir=False))
