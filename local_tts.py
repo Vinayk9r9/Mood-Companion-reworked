@@ -41,6 +41,28 @@ def speech_chunks(text, limit=160):
         yield part
 
 
+class SpeedCompatibleSession:
+    """Adapt Kokoro's speed input to the type declared by the ONNX model.
+
+    Some kokoro-onnx versions cast speed to int32 for input_ids models,
+    even when the model requires float32. Restore the original requested
+    speed (not the truncated integer) for that specific input.
+    """
+    def __init__(self, session):
+        self.session = session
+        self.speed = 1.0
+        self.speed_type = next((i.type for i in session.get_inputs() if i.name == "speed"), None)
+
+    def __getattr__(self, name):
+        return getattr(self.session, name)
+
+    def run(self, output_names, input_feed, *args, **kwargs):
+        if self.speed_type == "tensor(float)" and "speed" in input_feed:
+            input_feed = dict(input_feed)
+            input_feed["speed"] = np.full(np.shape(input_feed["speed"]), self.speed, dtype=np.float32)
+        return self.session.run(output_names, input_feed, *args, **kwargs)
+
+
 def synthesize(text, voice, speed):
     global _model
     with _lock:
@@ -54,7 +76,11 @@ def synthesize(text, voice, speed):
                 raise RuntimeError("Install requirements-tts.txt.") from exc
             # Opt into CPU only; no remote model retrieval.
             os.environ.setdefault("ONNX_PROVIDER", "CPUExecutionProvider")
-            _model = Kokoro(str(model), str(voices))
+            loaded = Kokoro(str(model), str(voices))
+            loaded.sess = SpeedCompatibleSession(loaded.sess)
+            _model = loaded
+        if isinstance(getattr(_model, "sess", None), SpeedCompatibleSession):
+            _model.sess.speed = float(speed)
         samples, rate = _model.create(text, voice=voice, speed=speed, lang=VOICES[voice])
         if rate != SAMPLE_RATE:
             raise RuntimeError("Unexpected Kokoro sample rate.")
