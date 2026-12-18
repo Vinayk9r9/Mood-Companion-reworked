@@ -401,6 +401,8 @@ export const defaults = {
   wake: false,
   wakePhrase: "Hey Mood Companion",
   wakeSensitivity: "balanced",
+  wakeEngine: "whisper",
+  autoFinishDictation: true,
   wakeAlias: "",
   speak: false,
   voice: "en-IN",

@@ -18,6 +18,7 @@ class VoiceTests(unittest.TestCase):
         self.assertIsNone(wake.accept("play music", 6))
         wake.accept("hey blue sky", 7)
         self.assertIsNone(wake.accept("play music", 16))
+        self.assertEqual(wake.accept("Hey Blue Sky, Find a 15 minute activity.", 20), "Find a 15 minute activity")
 
     def test_sensitivity_alias_and_invalid_phrase(self):
         with self.assertRaises(ValueError):
@@ -121,3 +122,31 @@ class VoiceTests(unittest.TestCase):
                 ws.send_json({"enable": True, "phrase": "hello sky"})
                 ws.receive_json()
                 self.assertIn("model missing", ws.receive_json()["error"])
+
+    def test_whisper_dispatches_only_after_wake_phrase(self):
+        transcripts = iter(["unrelated background speech", "Hey Miku, Find a 15 minute activity."])
+        class Stream:
+            active = True
+            def __init__(self, callback, **kwargs):
+                self.callback = callback
+                self.assert_block = kwargs["blocksize"]
+            def __enter__(self):
+                assert self.assert_block == 4000
+                self.callback(b"dummy", 0, None, None)
+                self.callback(b"dummy", 0, None, None)
+                return self
+            def __exit__(self, *args):
+                pass
+        class Device:
+            RawInputStream = Stream
+        class Rec:
+            def AcceptWaveform(self, data):
+                return True
+            def Result(self):
+                return json.dumps({"text": next(transcripts), "elapsed_ms": 123})
+        with TestClient(app) as client, patch("local_voice.open_whisper_recognizer", return_value=(Device, Rec(), 16000)):
+            with client.websocket_connect("/api/voice", headers={"origin": "http://testserver"}) as ws:
+                ws.send_json({"enable": True, "phrase": "Hey Miku", "engine": "whisper"})
+                ws.receive_json()
+                ws.receive_json()
+                self.assertEqual(ws.receive_json(), {"command": "Find a 15 minute activity", "elapsed_ms": 123})

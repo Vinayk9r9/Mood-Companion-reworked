@@ -48,7 +48,7 @@ Set-Location 'D:\Project\Mood-Companion'
 
 ## Optional offline continuous voice (Windows)
 
-With the local server stopped, install the additional dependencies from PowerShell in **D:\Project\Mood-Companion**:
+For Faster Whisper (the default), follow the model setup in the next section. To use Vosk instead, stop the local server and install its additional dependencies from PowerShell in **D:\Project\Mood-Companion**:
 
 ```powershell
 .\.venv\Scripts\python.exe -m pip install -r requirements-voice.txt
@@ -64,13 +64,13 @@ Rebuild with `npm.cmd ci` and `npm.cmd run build`, then start the server normall
 4. The existing command handler executes the request. Microphone capture pauses while the assistant processes and speaks, and then returns to standby.
 5. Minimize the browser or navigate within the app; listening continues while the tab and local server remain running. Use **Stop voice** in the header or **Stop listening** on Assistant (or say the wake phrase followed by "stop listening"). Changing the phrase, closing/reloading the tab, or stopping the server ends the session. There is no auto-start.
 
-Vosk recognizes English speech locally using the supplied model and matches the wake phrase at the beginning of a finalized utterance. In Privacy, Exact sensitivity requires an exact transcript; Balanced (default) allows a single small spelling difference in one word of at least four letters and requires all other words to match. This can increase accidental activation. Click **Test wake phrase** to hear one utterance during a 12-second, local-only calibration session; no command runs and the result is not saved. If an unusual name is consistently transcribed differently, review the result and explicitly choose **Use heard phrase as pronunciation**. This adds an exact alternative wake phrase without changing the displayed phrase. Use distinctive words, not generic phrases. Background speech is processed in memory, not recorded, uploaded or added to the transcript. Only commands after the phrase reach the UI. Recognition depends on the vocabulary, accent, room noise and Windows microphone permissions. The existing English command grammar is unchanged. Local mode uses a browser voice marked local for speech output; if no such voice is available, it still shows the text response. For cloud/browser dictation, turn off wake mode.
+Select Faster Whisper (default) in Privacy for improved wake and command transcription, or Vosk as a lightweight fallback. Install the selected engine using the instructions below. Both match the wake phrase at the beginning of a finalized utterance. For English wake and command recognition, Whisper uses local voice activity detection and decodes after about one second of silence (or after 15 seconds of speech). It is not a dedicated keyword detector or a live word-by-word transcript. In Privacy, Exact sensitivity requires an exact transcript; Balanced (default) allows a single small spelling difference in one word of at least four letters and requires all other words to match. This can increase accidental activation. Click **Test wake phrase** to hear one utterance during a 12-second, local-only calibration session; no command runs and the result is not saved. If an unusual name is consistently transcribed differently, review the result and explicitly choose **Use heard phrase as pronunciation**. This adds an exact alternative wake phrase without changing the displayed phrase. Use distinctive words, not generic phrases. Background speech is processed in memory, not recorded, uploaded or added to the transcript. Only commands after the phrase reach the UI. Recognition depends on the vocabulary, accent, room noise and Windows microphone permissions. The existing English command grammar is unchanged. Local mode uses a browser voice marked local for speech output; if no such voice is available, it still shows the text response. For cloud/browser dictation, turn off wake mode.
 
 Automated checks: `npm.cmd test` and `.\.venv\Scripts\python.exe -m unittest discover tests`. Check actual microphone recognition, minimized-window operation, repeated commands, and release on stop on your Windows device.
 
 ## Optional offline dictation (Faster Whisper)
 
-Dictation is separate from continuous Vosk wake-phrase mode. On Windows, stop the server and run these commands from **D:\Project\Mood-Companion**:
+Faster Whisper supports both continuous wake-phrase mode and editable dictation. On Windows, stop the server and run these commands from **D:\Project\Mood-Companion**:
 
 ```powershell
 .\.venv\Scripts\python.exe -m pip install -r requirements-dictation.txt
@@ -80,7 +80,7 @@ npm.cmd run build
 
 The first setup requires internet access; after the download, the app loads the local multilingual base model on CPU using INT8. It does not upload audio or silently download a replacement model during dictation. To benchmark a different locally installed compatible model, set `WHISPER_MODEL_PATH` to its directory before starting the server. Downloaded models are ignored by Git.
 
-On Assistant, stop any wake-listening session, then choose **Dictate message (offline)**. Wait for the recording indicator, speak, and click **Finish dictation**. Capture ends automatically after 30 seconds. The microphone is released before inference. The resulting text is appended to your editable message box; review it and press Send to use the existing command handler. **Cancel dictation**, closing the application tab or stopping the server ends capture. Audio is processed in bounded memory and discarded; no recordings are saved. The selected Vosk wake phrase and browser one-command mode are unaffected. Recognition depends on the model and device; review the transcript before sending.
+On Assistant, stop any wake-listening session, then choose **Dictate message (offline)**. Wait for the recording indicator, speak, and pause for about 1.5 seconds to finish automatically (enabled by default in Privacy), or click **Finish dictation**. Capture ends automatically after 30 seconds. The displayed last transcription time measures decoding, not model loading or the silence interval. The microphone is released before inference. The resulting text is appended to your editable message box; review it and press Send to use the existing command handler. **Cancel dictation**, closing the application tab or stopping the server ends capture. Audio is processed in bounded memory and discarded; no recordings are saved. To return to hands-free mode, start local listening again. Browser one-command mode is unchanged. Recognition depends on the model and device; review the transcript before sending.
 
 ## Optional providers
 

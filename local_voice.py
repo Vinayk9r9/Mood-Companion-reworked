@@ -9,7 +9,7 @@ from queue import Queue, Empty, Full
 
 from fastapi import WebSocket, WebSocketDisconnect
 from starlette.concurrency import run_in_threadpool
-from local_dictation import dictate
+from local_dictation import dictate, open_whisper_recognizer
 
 MODEL = Path(__file__).parent / "models" / "vosk-model-small-en-us-0.15"
 session_lock = asyncio.Lock()
@@ -73,17 +73,17 @@ class WakePhrase:
         return 0
 
     def accept(self, text, now):
-        text = normalize(text)
-        if not text:
+        if not text.strip():
             return None
         prefix = self.prefix_length(text)
         if prefix:
-            command = " ".join(text.split()[prefix:])
+            words = list(re.finditer(r"[a-z]+", text, re.IGNORECASE))
+            command = text[words[prefix - 1].end():].strip(" \t\r\n,.:;!?-")
             self.until = 0 if command else now + 8
             return command or None
         if self.until > now:
             self.until = 0
-            return text
+            return text.strip()
         self.until = 0
         return None
 
@@ -122,17 +122,20 @@ async def voice_socket(ws: WebSocket):
             if not isinstance(config, dict) or config.get("enable") is not True:
                 raise ValueError("Enable local listening explicitly.")
             if config.get("mode") == "dictation":
-                await dictate(ws)
+                await dictate(ws, auto_finish=config.get("autoFinish") is True)
                 return
             phrase = config.get("phrase")
             if not isinstance(phrase, str):
                 raise ValueError("Enter a wake phrase.")
             wake = WakePhrase(phrase, config.get("sensitivity", "exact"), config.get("alias", ""))
             testing = config.get("test") is True
+            engine = config.get("engine", "vosk")
+            if engine not in ("vosk", "whisper"):
+                raise ValueError("Invalid recognizer.")
             await ws.send_json({"state": "Loading offline voice model"})
             # Detect tab closure even while the model is loading or audio is quiet.
             receiver = asyncio.create_task(ws.receive_text())
-            sd, rec, rate = await run_in_threadpool(open_recognizer)
+            sd, rec, rate = await run_in_threadpool(open_whisper_recognizer if engine == "whisper" else open_recognizer)
             if receiver.done():
                 return
             audio = Queue(maxsize=12)
@@ -145,19 +148,22 @@ async def voice_socket(ws: WebSocket):
 
             while not receiver.done():
                 with sd.RawInputStream(
-                    samplerate=rate, blocksize=4000, dtype="int16",
+                    samplerate=rate, blocksize=rate // 4 if engine == "whisper" else 4000, dtype="int16",
                     channels=1, callback=callback,
                 ) as stream:
                     await ws.send_json({"state": "Testing · say your wake phrase" if testing else "Standby · waiting for wake phrase"})
                     deadline = time.monotonic() + 12
                     result = None
                     command = None
+                    elapsed_ms = None
                     while not receiver.done():
                         now = time.monotonic()
                         if testing and now >= deadline:
                             result = {"heard": "", "matched": False}
                             break
-                        if wake.until and now >= wake.until:
+                        if wake.until and now >= wake.until and not (
+                            engine == "whisper" and rec.boundary.audio
+                        ):
                             wake.until = 0
                             rec.Reset()
                             await ws.send_json({"state": "Standby · waiting for wake phrase"})
@@ -170,25 +176,31 @@ async def voice_socket(ws: WebSocket):
                             continue
                         if await run_in_threadpool(rec.AcceptWaveform, chunk):
                             was_awake = bool(wake.until)
-                            heard = json.loads(rec.Result()).get("text", "")
+                            recognition = json.loads(rec.Result())
+                            heard = recognition.get("text", "")
+                            elapsed_ms = recognition.get("elapsed_ms")
                             if testing and normalize(heard):
                                 result = {"heard": heard, "matched": wake.prefix_length(heard) == len(normalize(heard).split())}
                                 break
                             if testing:
                                 continue
-                            command = wake.accept(heard, time.monotonic())
+                            at = time.monotonic()
+                            # A command may finish decoding after the wake window.
+                            if wake.until and not wake.prefix_length(heard):
+                                at = recognition.get("started_at") or at
+                            command = wake.accept(heard, at)
                             if command:
                                 break
                             if wake.until and not was_awake:
-                                await ws.send_json({"state": "Awake · say your command"})
+                                await ws.send_json({"state": "Awake · say your command", "elapsed_ms": elapsed_ms})
                         await asyncio.sleep(0)
                 if receiver.done():
                     return
                 if testing:
-                    await ws.send_json({"testResult": result})
+                    await ws.send_json({"testResult": result, "elapsed_ms": elapsed_ms} if engine == "whisper" else {"testResult": result})
                     return
                 # Release the mic while executing the command / speaking.
-                await ws.send_json({"command": command})
+                await ws.send_json({"command": command, "elapsed_ms": elapsed_ms} if engine == "whisper" else {"command": command})
                 if await asyncio.wait_for(receiver, 60) != "resume":
                     return
                 receiver = asyncio.create_task(ws.receive_text())

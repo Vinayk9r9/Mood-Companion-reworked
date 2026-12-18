@@ -209,6 +209,7 @@ export function useVoice(
     [on, setOn] = useState(false),
     [dictation, setDictation] = useState(false),
     [recording, setRecording] = useState(false),
+    [latency, setLatency] = useState<number | null>(null),
     [testResult, setTestResult] = useState<{
       heard: string;
       matched: boolean;
@@ -290,6 +291,7 @@ export function useVoice(
       return;
     }
     setTestResult(null);
+    setLatency(null);
     const ws = new WebSocket("ws://" + location.host + "/api/voice");
     socket.current = ws;
     setOn(true);
@@ -300,12 +302,17 @@ export function useVoice(
         ws.send(
           JSON.stringify(
             dictate
-              ? { enable: true, mode: "dictation" }
+              ? {
+                  enable: true,
+                  mode: "dictation",
+                  autoFinish: p.autoFinishDictation,
+                }
               : {
                   enable: true,
                   phrase,
                   sensitivity: p.wakeSensitivity,
                   alias: p.wakeAlias.trim(),
+                  engine: p.wakeEngine,
                   test,
                 },
           ),
@@ -314,6 +321,7 @@ export function useVoice(
     ws.onmessage = (event) => {
       if (socket.current !== ws) return;
       const data = JSON.parse(event.data);
+      if (typeof data.elapsed_ms === "number") setLatency(data.elapsed_ms);
       if (data.error) {
         stop();
         status(data.error);
@@ -402,6 +410,7 @@ export function useVoice(
       startLocal(true);
     },
     log,
+    latency,
     dictating: dictation,
     dictationControls: (
       <div className="row">

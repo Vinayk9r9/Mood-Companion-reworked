@@ -294,7 +294,7 @@ function App() {
           type="checkbox"
           checked={!!p[key]}
           onChange={() => {
-            if (key === "wake") {
+            if (key === "wake" || key === "autoFinishDictation") {
               voice.stop();
               voice.clearTest();
             }
@@ -318,6 +318,26 @@ function App() {
       {toggle("light", "Light theme")}
       {toggle("wake", "Use offline continuous wake-phrase mode")}
       {field("wakePhrase", "Wake phrase (2–8 English words)")}
+      <label>
+        Offline wake and command speech engine
+        <select
+          value={p.wakeEngine}
+          onChange={(e) => {
+            voice.stop();
+            voice.clearTest();
+            pref({ wakeEngine: e.target.value });
+          }}
+        >
+          <option value="whisper">
+            Faster Whisper · better speech recognition
+          </option>
+          <option value="vosk">Vosk · lightweight fallback</option>
+        </select>
+      </label>
+      {toggle(
+        "autoFinishDictation",
+        "Automatically finish dictation after a pause",
+      )}
       {field("wakeAlias", "Recognized pronunciation (optional, 2–8 words)")}
       <label>
         Wake phrase sensitivity
@@ -346,6 +366,9 @@ function App() {
         </button>
         {voice.on && <button onClick={voice.stop}>Stop listening</button>}
         <span role="status">{voice.state}</span>
+        {voice.latency !== null && (
+          <small>Last transcription: {voice.latency} ms</small>
+        )}
       </div>
       {p.wake && !voice.validWake && (
         <p>
@@ -955,11 +978,15 @@ function App() {
                     : "Tap Listen for one command. Browser speech recognition may send audio to your browser provider."}
                 </p>
                 {voice.controls}
+                {voice.latency !== null && (
+                  <small>Last transcription: {voice.latency} ms</small>
+                )}
                 {voice.dictationControls}
                 <p>
-                  Dictate up to 30 seconds, then finish and review the text
-                  before sending. Stop wake listening first. Dictation stays on
-                  this PC; only enable it when nearby people agree.
+                  Dictate up to 30 seconds. A pause can finish automatically, or
+                  use Finish dictation. Review the text before sending. Stop
+                  wake listening first. Dictation stays on this PC; only enable
+                  it when nearby people agree.
                 </p>
                 {ask}
                 <div aria-live="polite">
