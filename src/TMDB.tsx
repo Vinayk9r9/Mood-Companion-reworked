@@ -50,7 +50,7 @@ export function TMDBPanel({
   const [kind, setKind] = useState<"all" | "movie" | "tv">("all");
   const [genre, setGenre] = useState("");
   return (
-    <section className="panel stack">
+    <section className="panel stack" aria-busy={busy}>
       <h2>Discover movies & TV · TMDB</h2>
       <div className="row">
         <label>
@@ -83,42 +83,57 @@ export function TMDBPanel({
             region +
             "."}
       </p>
-      <div className="grid">
-        {items.map((item) => (
-          <article key={item.kind + item.id}>
-            {item.poster && <img className="art" src={item.poster} alt="" />}
-            <div className="body">
-              <h3>{item.title}</h3>
-              <small>
-                {item.kind === "tv" ? "TV" : "Movie"} ·{" "}
-                {item.year || "Year unknown"} · {item.cert}
-              </small>
-              <p>
-                {item.genres.join(" · ")}
-                {item.runtime
-                  ? " · " +
-                    item.runtime +
-                    (item.kind === "tv" ? " min/episode" : " min")
-                  : ""}
-              </p>
-              <p>
-                {item.rating != null &&
-                  "TMDB " + item.rating.toFixed(1) + "/10 · "}
-                {item.providers.length
-                  ? item.providers.join(", ")
-                  : "No verified watch listing in " + region}
-              </p>
-              <a
-                href={item.watch || item.tmdb}
-                target="_blank"
-                rel="noreferrer"
-              >
-                {item.watch ? "Watch listings" : "TMDB details"}
-              </a>
-            </div>
-          </article>
-        ))}
-      </div>
+      {busy ? (
+        <div className="grid" aria-hidden="true" data-testid="tmdb-skeleton">
+          {Array.from({ length: 3 }, (_, i) => (
+            <article className="skeleton-card" key={i}>
+              <div className="skeleton skeleton-art" />
+              <div className="body">
+                <div className="skeleton skeleton-title" />
+                <div className="skeleton skeleton-line" />
+                <div className="skeleton skeleton-line short" />
+              </div>
+            </article>
+          ))}
+        </div>
+      ) : (
+        <div className="grid">
+          {items.map((item) => (
+            <article key={item.kind + item.id}>
+              {item.poster && <img className="art" src={item.poster} alt="" />}
+              <div className="body">
+                <h3>{item.title}</h3>
+                <small>
+                  {item.kind === "tv" ? "TV" : "Movie"} ·{" "}
+                  {item.year || "Year unknown"} · {item.cert}
+                </small>
+                <p>
+                  {item.genres.join(" · ")}
+                  {item.runtime
+                    ? " · " +
+                      item.runtime +
+                      (item.kind === "tv" ? " min/episode" : " min")
+                    : ""}
+                </p>
+                <p>
+                  {item.rating != null &&
+                    "TMDB " + item.rating.toFixed(1) + "/10 · "}
+                  {item.providers.length
+                    ? item.providers.join(", ")
+                    : "No verified watch listing in " + region}
+                </p>
+                <a
+                  href={item.watch || item.tmdb}
+                  target="_blank"
+                  rel="noreferrer"
+                >
+                  {item.watch ? "Watch listings" : "TMDB details"}
+                </a>
+              </div>
+            </article>
+          ))}
+        </div>
+      )}
       <small>
         Data: TMDB. Watch availability: JustWatch via TMDB. Listings may change.
       </small>

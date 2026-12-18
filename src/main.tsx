@@ -38,6 +38,11 @@ import { CameraPanel, useVoice } from "./Sensors.tsx";
 import { Journal, type Entry } from "./Journal.tsx";
 import { Online, get } from "./Online.tsx";
 import { TMDBPanel, discoverScreen, type ScreenPick } from "./TMDB.tsx";
+import {
+  catalogueMode,
+  discoveryKey,
+  type DiscoveryState,
+} from "./onlineState.ts";
 import "./style.css";
 const pages = [
   "Home",
@@ -96,15 +101,33 @@ function App() {
   const onlineController = useRef<AbortController | null>(null);
   const [onlinePicks, setOnlinePicks] = useState<ScreenPick[]>([]);
   const [onlineNote, setOnlineNote] = useState("");
-  const [onlineBusy, setOnlineBusy] = useState(false);
+  const [onlineState, setOnlineState] = useState<DiscoveryState>("idle");
+  const [reconnect, setReconnect] = useState(0);
+  const lastDiscoveryKey = useRef("");
+  const onlineBusy = catalogueMode(p.online, onlineState) === "loading";
+  const showScreenFallback = catalogueMode(p.online, onlineState) === "offline";
   useEffect(() => {
     onlineController.current?.abort();
+    onlineController.current = null;
+    lastDiscoveryKey.current = "";
     setOnlinePicks([]);
     setOnlineNote("");
-    setOnlineBusy(false);
+    setOnlineState("idle");
     lastOnline.current = null;
     return () => onlineController.current?.abort();
   }, [p.online, p.region]);
+  useEffect(() => {
+    function changed() {
+      lastDiscoveryKey.current = "";
+      setReconnect((n) => n + 1);
+    }
+    window.addEventListener("online", changed);
+    window.addEventListener("offline", changed);
+    return () => {
+      window.removeEventListener("online", changed);
+      window.removeEventListener("offline", changed);
+    };
+  }, []);
   const autoMood = currentMood("", camera, live),
     current = currentMood(manual, camera, live),
     mood = manual || snap.name,
@@ -161,7 +184,13 @@ function App() {
     let cancelled = false;
     setMeta({});
     say("");
-    if (p.online && p.ready && /^[A-Z]{2}$/.test(p.region))
+    if (
+      p.online &&
+      p.ready &&
+      page === 7 &&
+      navigator.onLine !== false &&
+      /^[A-Z]{2}$/.test(p.region)
+    )
       (async () => {
         say("Loading regional listings…");
         let failed = 0;
@@ -181,7 +210,7 @@ function App() {
     return () => {
       cancelled = true;
     };
-  }, [p.online, p.region, p.ready]);
+  }, [p.online, p.region, p.ready, page === 7]);
   function nav(n: number) {
     go(n);
     filter(filters);
@@ -208,20 +237,27 @@ function App() {
     onlineController.current?.abort();
     const controller = new AbortController();
     onlineController.current = controller;
+    lastDiscoveryKey.current = discoveryKey(
+      p.region,
+      requestedMood,
+      mode,
+      minutes,
+    );
     const requestSignal = signal
       ? AbortSignal.any([controller.signal, signal])
       : controller.signal;
-    setOnlineBusy(true);
+    setOnlineState("loading");
     setOnlinePicks([]);
     setOnlineNote("Discovering titles from TMDB…");
-    lastOnline.current = null;
     try {
+      if (navigator.onLine === false) throw Error("No internet connection.");
       const result = await discoverScreen(
         { kind, genre, mood: requestedMood, mode, region: p.region, minutes },
         requestSignal,
       );
       if (requestSignal.aborted) return null;
       setOnlinePicks(result.items);
+      setOnlineState(result.items.length ? "ready" : "fallback");
       setOnlineNote(
         (mode === "Surprise"
           ? "General discovery"
@@ -235,17 +271,26 @@ function App() {
       return result.items;
     } catch (e) {
       if (requestSignal.aborted) return null;
-      setOnlineNote(
-        String(e) + " Offline demonstration catalogue is available below.",
-      );
+      setOnlineState("fallback");
+      setOnlineNote(String(e) + " Showing the offline fallback catalogue.");
       return [];
     } finally {
       if (onlineController.current === controller) {
-        setOnlineBusy(false);
-        if (requestSignal.aborted) setOnlineNote("Discovery cancelled.");
+        if (requestSignal.aborted) {
+          setOnlineState("fallback");
+          setOnlineNote("Discovery cancelled. Showing offline fallback.");
+        }
       }
     }
   }
+  // The held recommendation snapshot changes only after its timer, explicit
+  // mood selection, Refresh, or a new Assistant request. Reuse results on nav.
+  useEffect(() => {
+    if (!p.ready || !p.online || (page !== 0 && page !== 2)) return;
+    const key = discoveryKey(p.region, target, mode, f.minutes);
+    if (lastDiscoveryKey.current !== key)
+      void loadOnline("all", "", target, f.minutes);
+  }, [p.ready, p.online, p.region, target, mode, f.minutes, page, reconnect]);
   function command(input: string, signal: AbortSignal) {
     let q = input.toLowerCase();
     function respond(s: string) {
@@ -343,6 +388,7 @@ function App() {
     nav(pageId);
     filter(next);
     if (p.online && pageId === 2) {
+      lastOnline.current = null;
       const kind = /movie|film/.test(q)
         ? "movie"
         : /\btv\b|series|show/.test(q)
@@ -359,13 +405,31 @@ function App() {
               : "";
       return loadOnline(kind, genre, requestTarget, minutes, signal).then(
         (results) => {
-          if (signal.aborted || results === null) return "";
+          if (signal.aborted) return "";
+          if (results === null)
+            return respond("Online discovery was interrupted. Try again.");
           const item = results[0];
-          if (!item)
+          if (!item) {
+            const fallback = rank(
+              p,
+              next,
+              fb,
+              meta,
+              requestTarget,
+              mode,
+              seed,
+              date.getHours(),
+            ).find(screen);
+            last.current = fallback;
             return respond(
               context +
-                ". No verified suitable TMDB picks were returned. The offline demo catalogue is available below.",
+                (fallback
+                  ? ". Online results are unavailable. Offline fallback: try " +
+                    fallback.title +
+                    ". Availability not verified."
+                  : ". Online results are unavailable and no offline pick fits."),
             );
+          }
           lastOnline.current = { item, region: p.region };
           last.current = undefined;
           return respond(
@@ -843,7 +907,24 @@ function App() {
       </button>
     </div>
   );
-  const hero = ranked[0];
+  const hero = showScreenFallback ? ranked[0] : undefined;
+  const discoveryPanel = p.online && (
+    <TMDBPanel
+      items={onlinePicks}
+      note={onlineNote}
+      busy={onlineBusy}
+      region={p.region}
+      onLoad={(kind, genre) => {
+        const fresh = captureCurrentMood();
+        void loadOnline(
+          kind,
+          genre,
+          mode === "Change" ? goal : fresh,
+          f.minutes,
+        );
+      }}
+    />
+  );
   useEffect(() => {
     document
       .querySelector("nav [aria-current]")
@@ -904,9 +985,17 @@ function App() {
             Preferences and saves stay in this browser. Voice recognition may
             send audio to your browser provider.
           </p>
-          <button className="primary" onClick={() => pref({ ready: true })}>
-            Explore offline <ArrowUpRight />
-          </button>
+          <div className="row">
+            <button
+              className="primary"
+              onClick={() => pref({ ready: true, online: true })}
+            >
+              Explore online <ArrowUpRight />
+            </button>
+            <button onClick={() => pref({ ready: true, online: false })}>
+              Explore offline
+            </button>
+          </div>
         </main>
       ) : (
         <>
@@ -935,8 +1024,12 @@ function App() {
             <header>
               <small>
                 {p.online
-                  ? "Online · " + p.region
-                  : "Offline demo · curated"}{" "}
+                  ? onlineState === "fallback"
+                    ? "Offline fallback · online unavailable"
+                    : onlineBusy
+                      ? "Connecting · " + p.region
+                      : "Online · " + p.region
+                  : "Offline · curated"}{" "}
               </small>
               <div className="row">
                 {camera && (
@@ -1039,9 +1132,22 @@ function App() {
                     </div>
                   </div>
                 )}
-                {section("Movies & TV", 2, ranked.filter(screen))}
+                {discoveryPanel}
+                {showScreenFallback &&
+                  section(
+                    p.online ? "Movies & TV · offline fallback" : "Movies & TV",
+                    2,
+                    ranked.filter(screen),
+                  )}
+                {!p.online && (
+                  <button onClick={() => pref({ online: true })}>
+                    Enable online movie & TV recommendations
+                  </button>
+                )}
                 {section(
-                  "Music",
+                  p.online
+                    ? "Music · offline fallback (online discovery pending)"
+                    : "Music",
                   3,
                   ranked.filter((i) => i.kind === "Music"),
                 )}
@@ -1072,68 +1178,70 @@ function App() {
             )}
             {page >= 2 && page <= 4 && (
               <>
-                <div className="row panel">
-                  <input
-                    placeholder="Search catalogue"
-                    value={f.q}
-                    onChange={(e) => filter({ ...f, q: e.target.value })}
-                  />
-                  {(
-                    ["genre", "language", "year", "place", "cost"] as const
-                  ).map((k) => {
-                    let values = [
-                      ...new Set(
-                        items
-                          .filter((i) =>
-                            page === 2 ? screen(i) : i.kind === pages[page],
-                          )
-                          .map((i) => i[k === "language" ? "lang" : k])
-                          .filter(Boolean),
-                      ),
-                    ];
-                    return values.length ? (
-                      <select
-                        key={k}
-                        aria-label={k}
-                        value={f[k] || ""}
-                        onChange={(e) =>
-                          filter({
-                            ...f,
-                            [k]:
-                              k === "year" ? +e.target.value : e.target.value,
-                          })
-                        }
-                      >
-                        <option value="">Any {k}</option>
-                        {values.map((v) => (
-                          <option key={v}>{v}</option>
-                        ))}
-                      </select>
-                    ) : null;
-                  })}
-                  {page === 2 && p.online && (
-                    <>
-                      <input
-                        placeholder="Provider"
-                        value={f.platform}
-                        onChange={(e) =>
-                          filter({ ...f, platform: e.target.value })
-                        }
-                      />
-                      <input
-                        type="number"
-                        min="0"
-                        max="10"
-                        placeholder="Min rating"
-                        value={f.rating || ""}
-                        onChange={(e) =>
-                          filter({ ...f, rating: +e.target.value })
-                        }
-                      />
-                    </>
-                  )}
-                  <button onClick={() => filter(filters)}>Reset</button>
-                </div>
+                {(page !== 2 || showScreenFallback) && (
+                  <div className="row panel">
+                    <input
+                      placeholder="Search catalogue"
+                      value={f.q}
+                      onChange={(e) => filter({ ...f, q: e.target.value })}
+                    />
+                    {(
+                      ["genre", "language", "year", "place", "cost"] as const
+                    ).map((k) => {
+                      let values = [
+                        ...new Set(
+                          items
+                            .filter((i) =>
+                              page === 2 ? screen(i) : i.kind === pages[page],
+                            )
+                            .map((i) => i[k === "language" ? "lang" : k])
+                            .filter(Boolean),
+                        ),
+                      ];
+                      return values.length ? (
+                        <select
+                          key={k}
+                          aria-label={k}
+                          value={f[k] || ""}
+                          onChange={(e) =>
+                            filter({
+                              ...f,
+                              [k]:
+                                k === "year" ? +e.target.value : e.target.value,
+                            })
+                          }
+                        >
+                          <option value="">Any {k}</option>
+                          {values.map((v) => (
+                            <option key={v}>{v}</option>
+                          ))}
+                        </select>
+                      ) : null;
+                    })}
+                    {page === 2 && p.online && (
+                      <>
+                        <input
+                          placeholder="Provider"
+                          value={f.platform}
+                          onChange={(e) =>
+                            filter({ ...f, platform: e.target.value })
+                          }
+                        />
+                        <input
+                          type="number"
+                          min="0"
+                          max="10"
+                          placeholder="Min rating"
+                          value={f.rating || ""}
+                          onChange={(e) =>
+                            filter({ ...f, rating: +e.target.value })
+                          }
+                        />
+                      </>
+                    )}
+                    <button onClick={() => filter(filters)}>Reset</button>
+                  </div>
+                )}
                 {page === 3 && (
                   <div className="row">
                     <h3>Playlists</h3>
@@ -1147,25 +1255,15 @@ function App() {
                     ))}
                   </div>
                 )}
-                {page === 2 && p.online && (
-                  <TMDBPanel
-                    items={onlinePicks}
-                    note={onlineNote}
-                    busy={onlineBusy}
-                    region={p.region}
-                    onLoad={(kind, genre) => {
-                      const fresh = captureCurrentMood();
-                      void loadOnline(
-                        kind,
-                        genre,
-                        mode === "Change" ? goal : fresh,
-                        f.minutes,
-                      );
-                    }}
-                  />
+                {page === 2 && discoveryPanel}
+                {page === 2 && showScreenFallback && (
+                  <h2>
+                    {p.online
+                      ? "Offline fallback catalogue"
+                      : "Offline catalogue"}
+                  </h2>
                 )}
-                {page === 2 && <h2>Offline demonstration catalogue</h2>}
-                {grid(list)}
+                {(page !== 2 || showScreenFallback) && grid(list)}
                 {page > 2 && p.online && (
                   <Online
                     music={page === 3}

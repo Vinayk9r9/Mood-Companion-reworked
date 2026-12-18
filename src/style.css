@@ -259,6 +259,24 @@ article {
   flex: 1;
   flex-direction: column;
 }
+/* Online recommendation loading placeholders */
+.skeleton {
+  background: var(--line);
+  border-radius: 9px;
+  animation: skeleton-pulse 1.45s ease-in-out infinite alternate;
+}
+.skeleton-art { aspect-ratio: 16 / 10; width: 100%; border-radius: 0; }
+.skeleton-title { height: 22px; width: 76%; margin-bottom: 14px; }
+.skeleton-line { height: 13px; width: 92%; margin-bottom: 10px; }
+.skeleton-line.short { width: 55%; }
+@keyframes skeleton-pulse {
+  from { opacity: .48; }
+  to { opacity: .95; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .skeleton { animation: none; }
+}
+
 .actions {
   margin-top: auto;
   border-top: 1px solid var(--line);
