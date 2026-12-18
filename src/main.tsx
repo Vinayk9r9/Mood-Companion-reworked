@@ -48,6 +48,7 @@ import {
   discoveryKey,
   type DiscoveryState,
 } from "./onlineState.ts";
+import { choiceIndex, choicePrompt } from "./selection.ts";
 import "./style.css";
 const pages = [
   "Home",
@@ -81,6 +82,10 @@ function stored<T>(key: string, initial: T) {
   return [v, set] as const;
 }
 const screen = (i: Item) => !!i.year;
+type Choice =
+  | { kind: "music"; title: string; item: MusicPick }
+  | { kind: "screen"; title: string; item: ScreenPick }
+  | { kind: "offline"; title: string; item: Item };
 function App() {
   const [savedPref, save] = stored("preferences", defaults),
     [fb, feedback] = stored<Feedback>("feedback", {}),
@@ -101,6 +106,20 @@ function App() {
     [query, type] = useState(""),
     [reply, answer] = useState(""),
     [track, pick] = useState("");
+  const [choices, setChoices] = useState<Choice[]>([]);
+  const [selectedChoice, setSelectedChoice] = useState<Choice | null>(null);
+  function clearChoices() {
+    setChoices([]);
+    setSelectedChoice(null);
+  }
+  function offer(options: Choice[], kind: "music" | "screen") {
+    setChoices(options);
+    setSelectedChoice(null);
+    return choicePrompt(
+      options.map((option) => option.title),
+      kind,
+    );
+  }
   const last = useRef<Item | undefined>(undefined);
   const lastMusic = useRef<{ item: MusicPick; region: string } | null>(null);
   const lastOnline = useRef<{ item: ScreenPick; region: string } | null>(null);
@@ -121,6 +140,7 @@ function App() {
     setOnlineState("idle");
     lastOnline.current = null;
     lastMusic.current = null;
+    clearChoices();
     return () => onlineController.current?.abort();
   }, [p.online, p.region]);
   useEffect(() => {
@@ -333,6 +353,65 @@ function App() {
       nav(6);
       return respond("Here is your journal.");
     }
+    if (
+      choices.length &&
+      /^(cancel|never mind|nevermind|no thanks)[.! ]*$/.test(q)
+    ) {
+      clearChoices();
+      return respond("Selection cancelled.");
+    }
+    if (choices.length) {
+      const index = choiceIndex(
+        input,
+        choices.map((option) => option.title),
+      );
+      if (index === -1) return respond("Choose one of the listed options.");
+      if (index !== null) {
+        const selected = choices[index];
+        setChoices([]);
+        setSelectedChoice(selected);
+        if (selected.kind === "music") {
+          lastMusic.current = { item: selected.item, region: p.region };
+          lastOnline.current = null;
+          last.current = undefined;
+          go(3);
+          return respond(
+            "You chose " +
+              selected.item.title +
+              " by " +
+              selected.item.artist +
+              ". Open the listening link below when ready.",
+          );
+        }
+        if (selected.kind === "screen") {
+          lastOnline.current = { item: selected.item, region: p.region };
+          lastMusic.current = null;
+          last.current = undefined;
+          go(2);
+          return respond(
+            "You chose " +
+              selected.title +
+              ". " +
+              (selected.item.providers.length
+                ? "Watch listings: " + selected.item.providers.join(", ") + "."
+                : "No verified regional watch listing.") +
+              " Open its details below.",
+          );
+        }
+        last.current = selected.item;
+        lastOnline.current = null;
+        lastMusic.current = null;
+        nav(screen(selected.item) ? 2 : 3);
+        filter({ ...filters, q: selected.title });
+        if (selected.item.kind === "Music")
+          pick(selected.title + " " + selected.item.artist);
+        return respond(
+          "You chose " +
+            selected.title +
+            ". This is an offline pick; playback availability is not verified.",
+        );
+      }
+    }
     const wantsRecommendation =
       /recommend|suggest|find|pick|movie|music|song|film|watch|activit|play |listen/.test(
         q,
@@ -422,6 +501,7 @@ function App() {
           ? "Ambient"
           : "",
     };
+    clearChoices();
     const freshMood = captureCurrentMood();
     const requestTarget = mode === "Change" ? goal : freshMood;
     const context =
@@ -450,8 +530,7 @@ function App() {
           if (signal.aborted) return "";
           if (results === null)
             return respond("Music discovery was interrupted. Try again.");
-          const item = results[0];
-          if (!item) {
+          if (!results.length) {
             const fallback = rank(
               p,
               next,
@@ -461,29 +540,36 @@ function App() {
               mode,
               seed,
               date.getHours(),
-            ).find((i) => i.kind === "Music");
-            last.current = fallback;
+            )
+              .filter((i) => i.kind === "Music")
+              .slice(0, 3);
+            last.current = fallback[0];
             return respond(
               context +
-                (fallback
-                  ? ". Online music unavailable. Offline fallback: try " +
-                    fallback.title +
-                    ". Availability not verified."
+                (fallback.length
+                  ? ". Online music unavailable. Offline picks; playback availability not verified. " +
+                    offer(
+                      fallback.map((item) => ({
+                        kind: "offline",
+                        title: item.title,
+                        item,
+                      })),
+                      "music",
+                    )
                   : ". Online music unavailable and no offline pick fits."),
             );
           }
-          lastMusic.current = { item, region: p.region };
+          lastMusic.current = { item: results[0], region: p.region };
           last.current = undefined;
           return respond(
             context +
-              (item.musicbrainz
-                ? ". From MusicBrainz, try "
-                : ". From Apple Music, try ") +
-              item.title +
-              " by " +
-              item.artist +
-              ". See catalogue links on the Music page" +
-              (item.youtube ? " and a matched YouTube video." : "."),
+              ". Here are music picks. " +
+              offer(
+                results
+                  .slice(0, 3)
+                  .map((item) => ({ kind: "music", title: item.title, item })),
+                "music",
+              ),
           );
         });
     }
@@ -508,8 +594,7 @@ function App() {
           if (signal.aborted) return "";
           if (results === null)
             return respond("Online discovery was interrupted. Try again.");
-          const item = results[0];
-          if (!item) {
+          if (!results.length) {
             const fallback = rank(
               p,
               next,
@@ -519,34 +604,42 @@ function App() {
               mode,
               seed,
               date.getHours(),
-            ).find(screen);
-            last.current = fallback;
+            )
+              .filter(screen)
+              .slice(0, 3);
+            last.current = fallback[0];
             return respond(
               context +
-                (fallback
-                  ? ". Online results are unavailable. Offline fallback: try " +
-                    fallback.title +
-                    ". Availability not verified."
-                  : ". Online results are unavailable and no offline pick fits."),
+                (fallback.length
+                  ? ". Online results unavailable. Offline picks; availability not verified. " +
+                    offer(
+                      fallback.map((item) => ({
+                        kind: "offline",
+                        title: item.title,
+                        item,
+                      })),
+                      "screen",
+                    )
+                  : ". Online results unavailable and no offline pick fits."),
             );
           }
-          lastOnline.current = { item, region: p.region };
+          lastOnline.current = { item: results[0], region: p.region };
           last.current = undefined;
           return respond(
             context +
-              ". From TMDB, try " +
-              item.title +
-              (item.year ? " (" + item.year + ")" : "") +
-              ". " +
-              (item.providers.length
-                ? "Listed in " + p.region + " on " + item.providers.join(", ")
-                : "Regional watch availability is not verified."),
+              ". From TMDB, here are picks. " +
+              offer(
+                results
+                  .slice(0, 3)
+                  .map((item) => ({ kind: "screen", title: item.title, item })),
+                "screen",
+              ),
           );
         },
       );
     }
     lastOnline.current = null;
-    let i = rank(
+    let available = rank(
       p,
       next,
       fb,
@@ -555,9 +648,26 @@ function App() {
       mode,
       seed,
       date.getHours(),
-    ).find(
+    ).filter(
       (i) => !pageId || (pageId === 2 ? screen(i) : i.kind === pages[pageId]),
     );
+    if ((pageId === 2 || pageId === 3) && available.length) {
+      const options = available.slice(0, 3);
+      last.current = options[0];
+      return respond(
+        context +
+          ". Offline picks. Availability not verified. " +
+          offer(
+            options.map((item) => ({
+              kind: "offline",
+              title: item.title,
+              item,
+            })),
+            pageId === 3 ? "music" : "screen",
+          ),
+      );
+    }
+    const i = available[0];
     last.current = i;
     if (i && pageId === 3) pick(i.title + " " + i.artist);
     return respond(
@@ -1211,6 +1321,71 @@ function App() {
               </p>
             )}
             {reply && page !== 5 && <p role="status">{reply}</p>}
+            {!!choices.length && (
+              <section className="panel stack">
+                <h2>Choose a recommendation</h2>
+                <div className="row">
+                  {choices.map((option, index) => (
+                    <button
+                      key={index}
+                      onClick={() => voice.send("number " + (index + 1))}
+                    >
+                      {index + 1}. {option.title}
+                      {option.kind === "music"
+                        ? " · " + option.item.artist
+                        : ""}
+                    </button>
+                  ))}
+                  <button onClick={clearChoices}>Cancel</button>
+                </div>
+                {p.wake && (
+                  <small>Say your wake phrase, then the number or title.</small>
+                )}
+              </section>
+            )}
+            {selectedChoice && selectedChoice.kind !== "offline" && (
+              <section className="panel stack">
+                <h2>{selectedChoice.title}</h2>
+                <div className="row">
+                  {selectedChoice.kind === "music" ? (
+                    <>
+                      <a
+                        href={selectedChoice.item.apple}
+                        target="_blank"
+                        rel="noreferrer"
+                      >
+                        Open on Apple Music
+                      </a>
+                      {selectedChoice.item.youtube && (
+                        <a
+                          href={selectedChoice.item.youtube}
+                          target="_blank"
+                          rel="noreferrer"
+                        >
+                          Open YouTube match
+                        </a>
+                      )}
+                    </>
+                  ) : (
+                    <a
+                      href={
+                        selectedChoice.item.watch || selectedChoice.item.tmdb
+                      }
+                      target="_blank"
+                      rel="noreferrer"
+                    >
+                      {selectedChoice.item.watch
+                        ? "Open watch listings"
+                        : "Open TMDB details"}
+                    </a>
+                  )}
+                  <button onClick={() => setSelectedChoice(null)}>
+                    Dismiss
+                  </button>
+                </div>
+              </section>
+            )}
+
             {page < 5 && notice && <p>{notice}</p>}
             <CameraPanel
               visible={page === 1 || (page === 0 && camera)}
