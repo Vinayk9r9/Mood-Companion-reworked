@@ -11,7 +11,7 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 from vision import predict
 from local_voice import voice_socket
 from local_tts import synthesize, speech_chunks, SAMPLE_RATE
-from local_chat import chat_answer
+from local_chat import chat_answer, IncompleteAnswer
 from hosted_chat import hosted_answer, hosted_config
 from tmdb_discovery import discover as discover_tmdb
 from music_discovery import discover_music, MUSICBRAINZ, MusicBrainzRateLimiter
@@ -264,15 +264,22 @@ async def local_chat(body: ChatRequest):
     if body.mode == "basic":
         raise HTTPException(400, "General Q&A is disabled in basic mode.")
     if body.mode in ("local", "auto"):
+        can_fallback = body.mode == "auto" and body.hosted_consent and hosted_config() is not None
         try:
             answer = await asyncio.wait_for(chat_answer(body.question, body.history),
-                                           16 if body.mode == "auto" else 38)
+                                           25 if can_fallback else 78)
             return {"answer": answer, "source": "local"}
-        except (httpx.HTTPError, ValueError, TimeoutError):
-            if body.mode == "local":
-                raise HTTPException(503, "Local Q&A model unavailable. Check Ollama setup.")
-            if not body.hosted_consent:
-                raise HTTPException(503, "Local Q&A unavailable. Hosted AI is not authorized.")
+        except (httpx.HTTPError, ValueError, TimeoutError) as exc:
+            if not can_fallback:
+                if isinstance(exc, (TimeoutError, httpx.TimeoutException)):
+                    detail = "Local model took too long to answer. Try again after it warms up."
+                elif isinstance(exc, IncompleteAnswer):
+                    detail = "Local model did not finish a usable answer. Try a shorter question."
+                elif isinstance(exc, httpx.HTTPStatusError) and exc.response.status_code == 404:
+                    detail = "The local qwen3:4b model was not found. Check ollama list."
+                else:
+                    detail = "Local Q&A model unavailable. Check Ollama setup."
+                raise HTTPException(503, detail) from exc
     if not body.hosted_consent:
         raise HTTPException(403, "Enable hosted text sharing before using hosted Q&A.")
     if hosted_config() is None:

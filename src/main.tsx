@@ -530,7 +530,7 @@ function App() {
               hostedConversation.current,
             ),
           ),
-          signal: AbortSignal.any([signal, AbortSignal.timeout(55000)]),
+          signal: AbortSignal.any([signal, AbortSignal.timeout(85000)]),
         });
         const data = await response.json();
         if (signal.aborted) return "";

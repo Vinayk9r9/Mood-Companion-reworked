@@ -2,7 +2,7 @@ import unittest
 from unittest.mock import AsyncMock, patch, MagicMock
 from fastapi.testclient import TestClient
 from server import app, ChatTurn
-from local_chat import chat_answer, URL, MODEL
+from local_chat import chat_answer, URL, MODEL, final_text, IncompleteAnswer
 
 
 class ChatTests(unittest.IsolatedAsyncioTestCase):
@@ -24,6 +24,34 @@ class ChatTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(body["think"])
         self.assertEqual(len(body["messages"]), 10)
         self.assertNotIn("tools", body)
+        self.assertTrue(body["messages"][-1]["content"].endswith("/no_think"))
+        self.assertEqual(body["options"]["num_predict"], 320)
+
+
+class FinalAnswerTests(unittest.TestCase):
+    def test_leaked_markers_are_removed(self):
+        for raw in ("<think>placeholder</think> Hello!", "placeholder</think> Hello!", "Hello!"):
+            self.assertEqual(final_text({"message": {"content": raw}, "done_reason": "stop"}), "Hello!")
+        self.assertEqual(final_text({"message": {"thinking": "placeholder", "content": "Answer"}}), "Answer")
+
+    def test_incomplete_or_truncated_response_is_rejected(self):
+        for response in (
+            {"message": {"content": "<think>placeholder"}},
+            {"message": {"content": "placeholder"}, "done_reason": "length"},
+            {"message": {"content": "<think>placeholder</think>"}},
+        ):
+            with self.assertRaises(IncompleteAnswer):
+                final_text(response)
+
+    def test_endpoint_reports_actual_failure_type(self):
+        with TestClient(app) as client, patch("server.chat_answer", new=AsyncMock(side_effect=IncompleteAnswer("incomplete"))):
+            r = client.post("/api/chat", json={"question": "Hello"})
+            self.assertEqual(r.status_code, 503)
+            self.assertIn("did not finish", r.json()["detail"])
+        with TestClient(app) as client, patch("server.chat_answer", new=AsyncMock(side_effect=TimeoutError())):
+            r = client.post("/api/chat", json={"question": "Hello"})
+            self.assertEqual(r.status_code, 503)
+            self.assertIn("took too long", r.json()["detail"])
 
 
 class ChatEndpointTests(unittest.TestCase):

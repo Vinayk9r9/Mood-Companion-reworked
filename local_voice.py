@@ -235,7 +235,7 @@ async def voice_socket(ws: WebSocket):
                     return
                 # Release the mic while executing the command / speaking.
                 await ws.send_json({"command": command, "elapsed_ms": elapsed_ms} if engine == "whisper" else {"command": command})
-                action = await asyncio.wait_for(receiver, 180)
+                action = await asyncio.wait_for(receiver, 200)
                 if action not in ("resume", "resume-followup"):
                     return
                 receiver = asyncio.create_task(ws.receive_text())
