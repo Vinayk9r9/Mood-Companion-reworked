@@ -37,6 +37,11 @@ import {
 import { CameraPanel, useVoice } from "./Sensors.tsx";
 import { Journal, type Entry } from "./Journal.tsx";
 import { Online, get } from "./Online.tsx";
+import {
+  MusicDiscoveryPanel,
+  useMusicDiscovery,
+  type MusicPick,
+} from "./MusicDiscovery.tsx";
 import { TMDBPanel, discoverScreen, type ScreenPick } from "./TMDB.tsx";
 import {
   catalogueMode,
@@ -97,6 +102,7 @@ function App() {
     [reply, answer] = useState(""),
     [track, pick] = useState("");
   const last = useRef<Item | undefined>(undefined);
+  const lastMusic = useRef<{ item: MusicPick; region: string } | null>(null);
   const lastOnline = useRef<{ item: ScreenPick; region: string } | null>(null);
   const onlineController = useRef<AbortController | null>(null);
   const [onlinePicks, setOnlinePicks] = useState<ScreenPick[]>([]);
@@ -114,6 +120,7 @@ function App() {
     setOnlineNote("");
     setOnlineState("idle");
     lastOnline.current = null;
+    lastMusic.current = null;
     return () => onlineController.current?.abort();
   }, [p.online, p.region]);
   useEffect(() => {
@@ -133,6 +140,19 @@ function App() {
     mood = manual || snap.name,
     target = mode === "Change" ? goal : mood,
     date = new Date(now);
+  const musicDiscovery = useMusicDiscovery({
+    enabled: p.online,
+    ready: p.ready,
+    region: p.region,
+    mood: target,
+    mode,
+    minutes: f.minutes,
+    visible: page === 0 || page === 3,
+    reconnect,
+  });
+  const showMusicFallback = musicDiscovery.fallback;
+  const showCatalogue =
+    page === 2 ? showScreenFallback : page === 3 ? showMusicFallback : true;
   function pref(part: Partial<Pref>) {
     save({ ...p, ...part });
   }
@@ -329,6 +349,25 @@ function App() {
       return respond("Choose a target mood above your picks.");
     }
     if (/where|stream/.test(q)) {
+      const music = lastMusic.current;
+      if (
+        p.online &&
+        music &&
+        music.region === p.region &&
+        (/\b(this|that|it|last|song|track)\b/.test(q) ||
+          q.includes(music.item.title.toLowerCase()))
+      ) {
+        nav(3);
+        return respond(
+          music.item.title +
+            " by " +
+            music.item.artist +
+            ". See its Last.fm and Apple Music links" +
+            (music.item.youtube
+              ? " and matched YouTube video."
+              : ". No verified YouTube match."),
+        );
+      }
       const online = lastOnline.current;
       if (
         p.online &&
@@ -387,6 +426,63 @@ function App() {
       mode === "Change" ? "Target mood: " + goal : moodDescription();
     nav(pageId);
     filter(next);
+    lastMusic.current = null;
+    if (p.online && pageId === 3) {
+      lastOnline.current = null;
+      const style = /relax|calm|ambient/.test(q)
+        ? "Ambient"
+        : /classical/.test(q)
+          ? "Classical"
+          : /jazz/.test(q)
+            ? "Jazz"
+            : /piano/.test(q)
+              ? "Piano"
+              : /instrumental/.test(q)
+                ? "Instrumental"
+                : /soundtrack/.test(q)
+                  ? "Soundtrack"
+                  : "";
+      return musicDiscovery
+        .load(style, requestTarget, minutes, signal)
+        .then((results) => {
+          if (signal.aborted) return "";
+          if (results === null)
+            return respond("Music discovery was interrupted. Try again.");
+          const item = results[0];
+          if (!item) {
+            const fallback = rank(
+              p,
+              next,
+              fb,
+              meta,
+              requestTarget,
+              mode,
+              seed,
+              date.getHours(),
+            ).find((i) => i.kind === "Music");
+            last.current = fallback;
+            return respond(
+              context +
+                (fallback
+                  ? ". Online music unavailable. Offline fallback: try " +
+                    fallback.title +
+                    ". Availability not verified."
+                  : ". Online music unavailable and no offline pick fits."),
+            );
+          }
+          lastMusic.current = { item, region: p.region };
+          last.current = undefined;
+          return respond(
+            context +
+              ". From Last.fm, try " +
+              item.title +
+              " by " +
+              item.artist +
+              ". See catalogue links on the Music page" +
+              (item.youtube ? " and a matched YouTube video." : "."),
+          );
+        });
+    }
     if (p.online && pageId === 2) {
       lastOnline.current = null;
       const kind = /movie|film/.test(q)
@@ -893,9 +989,15 @@ function App() {
         onClick={() => {
           const fresh = captureCurrentMood();
           shuffle(seed + 1);
-          if (p.online && page === 2)
+          if (p.online && (page === 0 || page === 2))
             void loadOnline(
               "all",
+              "",
+              mode === "Change" ? goal : fresh,
+              f.minutes,
+            );
+          if (p.online && (page === 0 || page === 3))
+            void musicDiscovery.load(
               "",
               mode === "Change" ? goal : fresh,
               f.minutes,
@@ -907,7 +1009,20 @@ function App() {
       </button>
     </div>
   );
-  const hero = showScreenFallback ? ranked[0] : undefined;
+  const hero = showScreenFallback && showMusicFallback ? ranked[0] : undefined;
+  const musicPanel = p.online && (
+    <MusicDiscoveryPanel
+      {...musicDiscovery}
+      onLoad={(style) => {
+        const fresh = captureCurrentMood();
+        void musicDiscovery.load(
+          style,
+          mode === "Change" ? goal : fresh,
+          f.minutes,
+        );
+      }}
+    />
+  );
   const discoveryPanel = p.online && (
     <TMDBPanel
       items={onlinePicks}
@@ -1141,16 +1256,16 @@ function App() {
                   )}
                 {!p.online && (
                   <button onClick={() => pref({ online: true })}>
-                    Enable online movie & TV recommendations
+                    Enable online recommendations
                   </button>
                 )}
-                {section(
-                  p.online
-                    ? "Music · offline fallback (online discovery pending)"
-                    : "Music",
-                  3,
-                  ranked.filter((i) => i.kind === "Music"),
-                )}
+                {musicPanel}
+                {showMusicFallback &&
+                  section(
+                    p.online ? "Music · offline fallback" : "Music",
+                    3,
+                    ranked.filter((i) => i.kind === "Music"),
+                  )}
                 {section(
                   "Things to do",
                   4,
@@ -1178,7 +1293,7 @@ function App() {
             )}
             {page >= 2 && page <= 4 && (
               <>
-                {(page !== 2 || showScreenFallback) && (
+                {showCatalogue && (
                   <div className="row panel">
                     <input
                       placeholder="Search catalogue"
@@ -1242,7 +1357,7 @@ function App() {
                     <button onClick={() => filter(filters)}>Reset</button>
                   </div>
                 )}
-                {page === 3 && (
+                {page === 3 && showMusicFallback && (
                   <div className="row">
                     <h3>Playlists</h3>
                     {["Ambient", "Pop", "Classical"].map((g) => (
@@ -1256,14 +1371,15 @@ function App() {
                   </div>
                 )}
                 {page === 2 && discoveryPanel}
-                {page === 2 && showScreenFallback && (
+                {page === 3 && musicPanel}
+                {(page === 2 || page === 3) && showCatalogue && (
                   <h2>
                     {p.online
                       ? "Offline fallback catalogue"
                       : "Offline catalogue"}
                   </h2>
                 )}
-                {(page !== 2 || showScreenFallback) && grid(list)}
+                {showCatalogue && grid(list)}
                 {page > 2 && p.online && (
                   <Online
                     music={page === 3}

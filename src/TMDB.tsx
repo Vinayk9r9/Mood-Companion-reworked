@@ -84,18 +84,7 @@ export function TMDBPanel({
             "."}
       </p>
       {busy ? (
-        <div className="grid" aria-hidden="true" data-testid="tmdb-skeleton">
-          {Array.from({ length: 3 }, (_, i) => (
-            <article className="skeleton-card" key={i}>
-              <div className="skeleton skeleton-art" />
-              <div className="body">
-                <div className="skeleton skeleton-title" />
-                <div className="skeleton skeleton-line" />
-                <div className="skeleton skeleton-line short" />
-              </div>
-            </article>
-          ))}
-        </div>
+        <RecommendationSkeleton testId="tmdb-skeleton" />
       ) : (
         <div className="grid">
           {items.map((item) => (
@@ -138,5 +127,22 @@ export function TMDBPanel({
         Data: TMDB. Watch availability: JustWatch via TMDB. Listings may change.
       </small>
     </section>
+  );
+}
+
+export function RecommendationSkeleton({ testId }: { testId: string }) {
+  return (
+    <div className="grid" aria-hidden="true" data-testid={testId}>
+      {Array.from({ length: 3 }, (_, i) => (
+        <article className="skeleton-card" key={i}>
+          <div className="skeleton skeleton-art" />
+          <div className="body">
+            <div className="skeleton skeleton-title" />
+            <div className="skeleton skeleton-line" />
+            <div className="skeleton skeleton-line short" />
+          </div>
+        </article>
+      ))}
+    </div>
   );
 }
