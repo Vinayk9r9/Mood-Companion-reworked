@@ -19,7 +19,7 @@ jobs:
       - uses: gradle/actions/setup-gradle@v5
         with:
           gradle-version: '8.10.2'
-      - uses: android-actions/setup-android@v3
+      - uses: android-actions/setup-android@v4.0.3
       - run: sdkmanager 'platforms;android-35' 'build-tools;35.0.0'
       - run: gradle -p android --no-daemon :app:testDebugUnitTest :app:assembleDebug
       - run: cp android/app/build/outputs/apk/debug/app-debug.apk Mood-Companion-Android-Beta.apk
@@ -28,4 +28,5 @@ jobs:
           name: Mood-Companion-Android-Beta
           path: Mood-Companion-Android-Beta.apk
           if-no-files-found: error
+
 
