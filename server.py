@@ -1,0 +1,198 @@
+from starlette.responses import Response
+import os, time, cv2, httpx, numpy as np
+from dotenv import load_dotenv
+from fastapi import FastAPI, Request, HTTPException, Query
+from fastapi.staticfiles import StaticFiles
+from starlette.concurrency import run_in_threadpool
+from starlette.middleware.trustedhost import TrustedHostMiddleware
+from vision import predict
+
+load_dotenv()
+app = FastAPI()
+app.add_middleware(
+    TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost", "testserver"]
+)
+
+
+@app.middleware("http")
+async def local(request: Request, call_next):
+    if (
+        request.headers.get("sec-fetch-site") == "cross-site"
+        or request.headers.get("origin", "http://" + request.headers["host"])
+        != "http://" + request.headers["host"]
+    ):
+        return Response(status_code=403)
+    response = await call_next(request)
+    response.headers["Cache-Control"] = "no-store"
+    response.headers["X-Frame-Options"] = "DENY"
+    response.headers["Referrer-Policy"] = "no-referrer"
+    return response
+
+
+@app.post("/api/frame")
+async def frame(request: Request):
+    if (
+        request.headers.get("content-type") != "image/jpeg"
+        or not 0 < int(request.headers.get("content-length", "0")) <= 500000
+    ):
+        raise HTTPException(400, "Expected a small JPEG")
+    image = cv2.imdecode(
+        np.frombuffer(await request.body(), np.uint8), cv2.IMREAD_COLOR
+    )
+    if image is None or max(image.shape) > 1024:
+        raise HTTPException(400, "Invalid frame")
+    return await run_in_threadpool(predict, image)
+
+
+cache = {}
+
+
+async def fetch(url, params, headers=None):
+    key = (url, str(params))
+    if key in cache and cache[key][0] > time.monotonic():
+        return cache[key][1]
+    try:
+        async with httpx.AsyncClient(timeout=8) as client:
+            r = await client.get(url, params=params, headers=headers)
+            if r.status_code == 429:
+                raise HTTPException(429, "Provider limit reached. Try later.")
+            r.raise_for_status()
+            data = r.json()
+    except (httpx.HTTPError, ValueError):
+        raise HTTPException(
+            503, "Provider unavailable. Check credentials or retry later."
+        )
+    if len(cache) >= 100:
+        cache.clear()
+    cache[key] = (time.monotonic() + 900, data)
+    return data
+
+
+def secret(name):
+    key = os.getenv(name)
+    if not key:
+        raise HTTPException(
+            503, "Add " + name + " to .env and restart to use this service."
+        )
+    return key
+
+
+country = Query("IN", pattern="^[A-Z]{2}$")
+
+
+@app.get("/api/screen/{kind}/{number}")
+async def screen(kind: str, number: int, region: str = country):
+    if kind not in ("movie", "tv"):
+        raise HTTPException(404)
+    d = await fetch(
+        f"https://api.themoviedb.org/3/{kind}/{number}",
+        {"append_to_response": "watch/providers,videos,release_dates,content_ratings"},
+        {"Authorization": "Bearer " + secret("TMDB_TOKEN")},
+    )
+    watch = d.get("watch/providers", {}).get("results", {}).get(region, {})
+    providers = [
+        f"{p['provider_name']} · {label}"
+        for mode, label in [
+            ("flatrate", "subscription"),
+            ("free", "free"),
+            ("ads", "ads"),
+            ("buy", "purchase"),
+            ("rent", "rental"),
+        ]
+        for p in watch.get(mode, [])
+    ]
+    certs = [
+        r.get("rating")
+        for r in d.get("content_ratings", {}).get("results", [])
+        if r["iso_3166_1"] == region
+    ] + [
+        s.get("certification")
+        for r in d.get("release_dates", {}).get("results", [])
+        if r["iso_3166_1"] == region
+        for s in r["release_dates"]
+    ]
+    return dict(
+        art=(
+            "https://image.tmdb.org/t/p/w500" + d["poster_path"]
+            if d.get("poster_path")
+            else ""
+        ),
+        rating=round(d["vote_average"], 1) if d.get("vote_count") else None,
+        cert=next(filter(bool, certs), None),
+        providers=providers,
+        url=watch.get("link"),
+        trailer=next(
+            (
+                "https://www.youtube.com/watch?v=" + v["key"]
+                for v in d.get("videos", {}).get("results", [])
+                if v["site"] == "YouTube"
+                and v["type"] == "Trailer"
+                and v.get("official")
+            ),
+            None,
+        ),
+        languages=[l["english_name"] for l in d.get("spoken_languages", [])],
+        description=d.get("overview"),
+    )
+
+
+@app.get("/api/music")
+async def music(term: str = Query(max_length=120), region: str = country):
+    d = await fetch(
+        "https://itunes.apple.com/search",
+        dict(term=term, country=region, entity="song", explicit="No", limit=8),
+    )
+    return [
+        dict(
+            title=r["trackName"],
+            artist=r["artistName"],
+            album=r.get("collectionName"),
+            genre=r.get("primaryGenreName"),
+            seconds=round(r.get("trackTimeMillis", 0) / 1000),
+            url=r["trackViewUrl"],
+            art=r.get("artworkUrl100"),
+        )
+        for r in d["results"]
+        if r.get("trackViewUrl")
+        and r.get("trackExplicitness") in ("notExplicit", "cleaned")
+    ]
+
+
+@app.get("/api/events")
+async def events(
+    city: str = Query(min_length=2, max_length=70),
+    region: str = country,
+    km: int = Query(25, ge=1, le=200),
+):
+    from datetime import datetime, timezone
+
+    d = await fetch(
+        "https://app.ticketmaster.com/discovery/v2/events.json",
+        dict(
+            apikey=secret("TICKETMASTER_KEY"),
+            city=city,
+            countryCode=region,
+            classificationName="Family",
+            radius=km,
+            unit="km",
+            sort="date,asc",
+            startDateTime=datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:00Z"),
+        ),
+    )
+    return [
+        dict(
+            title=e["name"],
+            url=e["url"],
+            date=e["dates"]["start"].get("localDate"),
+            time=e["dates"]["start"].get("localTime"),
+            venue=next(
+                (v.get("name") for v in e.get("_embedded", {}).get("venues", [])), ""
+            ),
+        )
+        for e in d.get("_embedded", {}).get("events", [])
+        if not e.get("ageRestrictions", {}).get("legalAgeEnforced")
+        and e["dates"]["status"]["code"] == "onsale"
+    ]
+
+
+app.mount("/", StaticFiles(directory="dist", html=True, check_dir=False))

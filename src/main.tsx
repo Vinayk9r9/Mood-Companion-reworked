@@ -1,0 +1,937 @@
+import { useState, useEffect, useRef, type CSSProperties } from "react";
+import { createRoot } from "react-dom/client";
+import {
+  House,
+  ScanFace,
+  Clapperboard,
+  Music,
+  Compass,
+  Mic,
+  BookOpen,
+  Bookmark,
+  SlidersHorizontal,
+  Settings,
+  AudioLines,
+  RefreshCw,
+  ThumbsUp,
+  ThumbsDown,
+  EyeOff,
+  ArrowUpRight,
+  Camera,
+  Sun,
+  Moon,
+} from "lucide-react";
+import {
+  defaults,
+  filters,
+  items,
+  rank,
+  colors,
+  moods,
+  type Pref,
+  type Feedback,
+  type Meta,
+  type Item,
+} from "./core.ts";
+import { CameraPanel, useVoice } from "./Sensors.tsx";
+import { Journal, type Entry } from "./Journal.tsx";
+import { Online, get } from "./Online.tsx";
+import "./style.css";
+const pages = [
+  "Home",
+  "Live monitor",
+  "Movies & TV",
+  "Music",
+  "Activities",
+  "Assistant",
+  "Journal",
+  "Saved",
+  "Preferences",
+  "Privacy",
+];
+const icons = [
+  House,
+  ScanFace,
+  Clapperboard,
+  Music,
+  Compass,
+  Mic,
+  BookOpen,
+  Bookmark,
+  SlidersHorizontal,
+  Settings,
+];
+function stored<T>(key: string, initial: T) {
+  const [v, set] = useState<T>(
+    () => JSON.parse(localStorage.getItem("mc." + key) ?? "null") ?? initial,
+  );
+  useEffect(() => localStorage.setItem("mc." + key, JSON.stringify(v)), [v]);
+  return [v, set] as const;
+}
+const screen = (i: Item) => !!i.year;
+function App() {
+  const [p, save] = stored("preferences", defaults),
+    [fb, feedback] = stored<Feedback>("feedback", {}),
+    [entries, journal] = stored<Entry[]>("journal", []);
+  const [page, go] = useState(0),
+    [camera, enable] = useState(false),
+    [live, report] = useState("Uncertain"),
+    [manual, setManual] = useState(""),
+    [snap, snapshot] = useState({ name: "Uncertain", until: 0 }),
+    [now, clock] = useState(Date.now());
+  const [mode, modeSet] = useState("Match"),
+    [goal, aim] = useState("Happy"),
+    [seed, shuffle] = useState(0),
+    [f, filter] = useState(filters),
+    [meta, setMeta] = useState<Record<string, Meta>>({}),
+    [notice, say] = useState(""),
+    [query, type] = useState(""),
+    [reply, answer] = useState(""),
+    [track, pick] = useState("");
+  const last = useRef<Item | undefined>(undefined);
+  const mood = manual || snap.name,
+    target = mode === "Change" ? goal : mood,
+    date = new Date(now);
+  function pref(part: Partial<Pref>) {
+    save({ ...p, ...part });
+  }
+  function record(name: string, source: string) {
+    if (p.history && name !== "Uncertain")
+      journal([{ date: Date.now(), mood: name, source, note: "" }, ...entries]);
+  }
+  function confirmMood(name: string) {
+    setManual(name);
+    snapshot({ name: "Uncertain", until: 0 });
+    record(name, "Confirmed");
+  }
+  useEffect(() => {
+    const id = setInterval(() => clock(Date.now()), 1000);
+    return () => clearInterval(id);
+  }, []);
+  useEffect(() => {
+    if (!manual && now >= snap.until) {
+      if (camera && live !== "Uncertain") {
+        snapshot({ name: live, until: now + p.hold * 60000 });
+        if (live !== snap.name) record(live, "Estimated");
+      } else if (snap.until) snapshot({ name: "Uncertain", until: 0 });
+    }
+  }, [now, live, camera, manual]);
+  useEffect(() => {
+    let cancelled = false;
+    setMeta({});
+    say("");
+    if (p.online && p.ready && /^[A-Z]{2}$/.test(p.region))
+      (async () => {
+        say("Loading regional listings…");
+        let failed = 0;
+        for (let i of items.filter(screen)) {
+          if (cancelled) return;
+          try {
+            let d = await get("screen/" + i.id + "?region=" + p.region);
+            if (!cancelled) setMeta((old) => ({ ...old, [i.id]: d }));
+          } catch (e) {
+            failed++;
+            if (!cancelled) say(String(e));
+            if (failed >= 2) return;
+          }
+        }
+        if (!cancelled && !failed) say("Regional listings · " + p.region);
+      })();
+    return () => {
+      cancelled = true;
+    };
+  }, [p.online, p.region, p.ready]);
+  function nav(n: number) {
+    go(n);
+    filter(filters);
+    window.scrollTo(0, 0);
+  }
+  const ranked = rank(p, f, fb, meta, target, mode, seed, date.getHours());
+  const saved = rank(
+    p,
+    filters,
+    fb,
+    meta,
+    target,
+    mode,
+    seed,
+    date.getHours(),
+  ).filter((i) => fb[i.id]?.save);
+  function command(input: string) {
+    let q = input.toLowerCase();
+    function respond(s: string) {
+      answer(s);
+      return s;
+    }
+    if (/stop listening/.test(q)) {
+      voice.stop();
+      return respond("Listening stopped.");
+    }
+    if (/camera.*off|off.*camera/.test(q)) {
+      enable(false);
+      return respond("Camera off.");
+    }
+    if (/stop (speaking|talking)/.test(q)) {
+      voice.stop();
+      return respond("Stopped.");
+    }
+    if (/history|journal/.test(q)) {
+      nav(6);
+      return respond("Here is your journal.");
+    }
+    if (/express|how.*feel|current mood/.test(q))
+      return respond(
+        "Camera estimate: " + live + ". Recommendations use " + mood + ".",
+      );
+    if (/change.*mood/.test(q)) {
+      modeSet("Change");
+      aim(moods.find((m) => q.includes(m.toLowerCase())) || "Happy");
+      nav(0);
+      return respond("Choose a target mood above your picks.");
+    }
+    if (/where|stream/.test(q)) {
+      const i =
+        items.find((i) => screen(i) && q.includes(i.title.toLowerCase())) ||
+        last.current ||
+        ranked.find(screen);
+      if (!i || !screen(i)) return respond("Ask for a film first.");
+      nav(2);
+      filter({ ...filters, q: i.title });
+      return respond(
+        i.title +
+          " · " +
+          (meta[i.id]?.providers?.join(", ") ||
+            "No verified listing. Check the provider link."),
+      );
+    }
+    let pageId = /music|song|play |listen/.test(q)
+      ? 3
+      : /activit|near me|to do|evening/.test(q)
+        ? 4
+        : /movie|watch|show|film|funny/.test(q)
+          ? 2
+          : 0;
+    let minutes = Number(q.match(/(\d+)\s*min/)?.[1] || 0);
+    if (!pageId && !minutes)
+      return respond(
+        "Try “Recommend a movie”, “Show my history” or “Play relaxing music”.",
+      );
+    let next = {
+      ...filters,
+      minutes,
+      genre: /funny/.test(q)
+        ? "Comedy"
+        : /relax/.test(q) && pageId === 3
+          ? "Ambient"
+          : "",
+    };
+    nav(pageId);
+    filter(next);
+    let i = rank(p, next, fb, meta, target, mode, seed, date.getHours()).find(
+      (i) => !pageId || (pageId === 2 ? screen(i) : i.kind === pages[pageId]),
+    );
+    last.current = i;
+    if (i && pageId === 3) pick(i.title + " " + i.artist);
+    return respond(
+      i
+        ? "Try " +
+            i.title +
+            ". " +
+            i.why +
+            (pageId === 3
+              ? ". Use the listening link for playback."
+              : /near me/.test(q)
+                ? ". Use online event search for nearby listings."
+                : "")
+        : "Nothing fits. Try a longer time.",
+    );
+  }
+  const voice = useVoice(p, command);
+  useEffect(() => {
+    function off() {
+      if (document.hidden) {
+        enable(false);
+        voice.stop();
+      }
+    }
+    document.addEventListener("visibilitychange", off);
+    return () => document.removeEventListener("visibilitychange", off);
+  }, []);
+  function update(i: Item, v: Feedback[string]) {
+    feedback({ ...fb, [i.id]: { ...fb[i.id], ...v } });
+  }
+  function field(key: keyof Pref, label: string) {
+    return (
+      <label>
+        {label}
+        <input
+          value={String(p[key])}
+          maxLength={key === "region" ? 2 : 80}
+          onChange={(e) =>
+            pref({
+              [key]:
+                key === "region"
+                  ? e.target.value.toUpperCase()
+                  : e.target.value,
+            })
+          }
+        />
+      </label>
+    );
+  }
+  function toggle(key: keyof Pref, label: string) {
+    return (
+      <label className="check">
+        <input
+          type="checkbox"
+          checked={!!p[key]}
+          onChange={() => {
+            if (key === "wake") voice.stop();
+            pref({ [key]: !p[key] });
+          }}
+        />
+        {label}
+      </label>
+    );
+  }
+  const privacy = (
+    <div className="panel stack">
+      {toggle("history", "Save mood snapshots and notes on this browser")}
+      {toggle("online", "Online listings and artwork")}
+      <p>
+        Online mode requests catalogue titles and your region from TMDB.
+        Searches share the entered city with Ticketmaster or search terms with
+        Apple. Artwork loads from providers. Offline mode keeps the catalogue
+        local. External links and speech recognition may still use the network.
+      </p>
+      {toggle("light", "Light theme")}
+      {toggle("wake", "Require “Hey Mood Companion” while listening")}
+      {toggle("speak", "Read answers aloud")}
+      {field("voice", "Speech language (e.g. en-IN)")}
+      <p>
+        The camera and microphone start only when you enable them. Switching
+        tabs stops both. Browser speech services may upload audio. Local
+        preferences, saves and journal entries are visible to anyone using this
+        browser profile.
+      </p>
+    </div>
+  );
+  const preferences = (
+    <div className="panel stack">
+      {field("name", "First name or nickname")}
+      {field("genres", "Favourite genres · comma separated")}
+      {field("language", "Preferred languages")}
+      {field("subscriptions", "Streaming services · comma separated")}
+      {field("region", "Country code · e.g. IN")}
+      {field("city", "City · optional")}
+      <label>
+        Keep a camera mood for
+        <select
+          value={p.hold}
+          onChange={(e) => pref({ hold: +e.target.value })}
+        >
+          {[1, 5, 10, 20, 30].map((n) => (
+            <option value={n} key={n}>
+              {n} min
+            </option>
+          ))}
+        </select>
+      </label>
+    </div>
+  );
+  function art(i: Item) {
+    let image = meta[i.id]?.art;
+    return image ? (
+      <img className="art" src={image} alt={i.title} />
+    ) : (
+      <div
+        aria-hidden="true"
+        className={"art scene s" + (items.indexOf(i) % 5) + " " + i.kind}
+      >
+        <b />
+        {i.kind === "Music" ? (
+          <AudioLines />
+        ) : i.kind === "Activities" ? (
+          <Compass />
+        ) : null}
+      </div>
+    );
+  }
+  function card(i: Item & { why?: string }) {
+    const v = fb[i.id] || {},
+      d = meta[i.id],
+      search = encodeURIComponent(i.title + " " + (i.artist || "")),
+      music = i.kind === "Music";
+    return (
+      <article key={i.id}>
+        {art(i)}
+        <div className="body">
+          <small>
+            {i.kind} · {i.year || i.artist || i.place} ·{" "}
+            {i.kind === "Music" || i.kind === "TV" ? "≈ " : ""}
+            {i.min} min
+          </small>
+          <h3>{i.title}</h3>
+          <em>{i.why || i.genre}</em>
+          <details>
+            <summary
+              onClick={() => {
+                last.current = i;
+              }}
+            >
+              Details & links
+            </summary>
+            <p>{d?.description || i.desc}</p>
+            <p>
+              {i.genre} · {i.mood} ·{" "}
+              {d?.languages?.join(", ") || i.lang || i.when} {i.cost}
+            </p>
+            {screen(i) ? (
+              <>
+                <p>
+                  TMDB {d?.rating ?? "—"}/10 · Age {d?.cert || "unverified"} ·{" "}
+                  {p.region}
+                </p>
+                <p>{d?.providers?.join(" / ") || "Availability unverified"}</p>
+                <a
+                  href={
+                    d?.url ||
+                    "https://www.themoviedb.org/" +
+                      i.id +
+                      "/watch?locale=" +
+                      p.region
+                  }
+                  target="_blank"
+                  rel="noreferrer"
+                >
+                  {d?.providers?.length
+                    ? "Watch options"
+                    : "Check availability"}{" "}
+                  ↗
+                </a>{" "}
+                ·{" "}
+                <a
+                  href={
+                    d?.trailer ||
+                    "https://www.themoviedb.org/" + i.id + "/videos"
+                  }
+                  target="_blank"
+                  rel="noreferrer"
+                >
+                  {d?.trailer ? "Trailer" : "Videos"} ↗
+                </a>
+              </>
+            ) : music ? (
+              <>
+                <a
+                  href={
+                    "https://music.apple.com/" +
+                    p.region.toLowerCase() +
+                    "/search?term=" +
+                    search
+                  }
+                  target="_blank"
+                  rel="noreferrer"
+                >
+                  Apple Music ↗
+                </a>{" "}
+                ·{" "}
+                <a
+                  href={"https://open.spotify.com/search/" + search}
+                  target="_blank"
+                  rel="noreferrer"
+                >
+                  Spotify ↗
+                </a>
+                {p.online && (
+                  <button
+                    onClick={() => {
+                      pick(i.title + " " + i.artist);
+                      nav(3);
+                    }}
+                  >
+                    Look up track
+                  </button>
+                )}
+              </>
+            ) : (
+              i.cost === "Paid" && (
+                <a
+                  href={
+                    "https://www.google.com/maps/search/?api=1&query=" +
+                    encodeURIComponent("science museum " + p.city)
+                  }
+                  target="_blank"
+                  rel="noreferrer"
+                >
+                  Find on map ↗
+                </a>
+              )
+            )}
+          </details>
+          <div className="actions">
+            {[Bookmark, ThumbsUp, ThumbsDown, EyeOff].map((Icon, n) => (
+              <button
+                key={n}
+                aria-label={
+                  ["Save", "Like", "Dislike", "Hide"][n] + " " + i.title
+                }
+                aria-pressed={[!!v.save, v.vote === 1, v.vote === -1, false][n]}
+                onClick={() =>
+                  update(
+                    i,
+                    [
+                      { save: !v.save },
+                      { vote: v.vote === 1 ? 0 : 1 },
+                      { vote: v.vote === -1 ? 0 : -1 },
+                      { hide: true },
+                    ][n],
+                  )
+                }
+              >
+                <Icon />
+              </button>
+            ))}
+          </div>
+        </div>
+      </article>
+    );
+  }
+  function grid(list: (Item & { why?: string })[]) {
+    return list.length ? (
+      <div className="grid">{list.map(card)}</div>
+    ) : (
+      <p>No picks yet. Save something or loosen your filters.</p>
+    );
+  }
+  const controls = (
+    <div className="row controls">
+      <label>
+        Mood
+        <select value={manual} onChange={(e) => confirmMood(e.target.value)}>
+          <option value="">Auto · {snap.name}</option>
+          {moods.map((m) => (
+            <option key={m}>{m}</option>
+          ))}
+        </select>
+      </label>
+      <label>
+        Mode
+        <select value={mode} onChange={(e) => modeSet(e.target.value)}>
+          {["Match", "Change", "Surprise"].map((m, n) => (
+            <option key={m} value={m}>
+              {["Match my mood", "Change my mood", "Surprise me"][n]}
+            </option>
+          ))}
+        </select>
+      </label>
+      {mode === "Change" && (
+        <label>
+          Goal
+          <select value={goal} onChange={(e) => aim(e.target.value)}>
+            {moods.slice(0, -1).map((m) => (
+              <option key={m}>{m}</option>
+            ))}
+          </select>
+        </label>
+      )}
+      <label>
+        Minutes
+        <input
+          type="number"
+          placeholder="Any"
+          min={1}
+          max={999}
+          value={f.minutes || ""}
+          onChange={(e) => filter({ ...f, minutes: +e.target.value })}
+        />
+      </label>
+      <button onClick={() => shuffle(seed + 1)}>
+        <RefreshCw />
+        Refresh
+      </button>
+    </div>
+  );
+  const hero = ranked[0];
+  useEffect(() => {
+    document
+      .querySelector("nav [aria-current]")
+      ?.scrollIntoView({ inline: "nearest", block: "nearest" });
+  }, [page]);
+  const section = (name: string, n: number, list: Item[]) => (
+    <section>
+      <h2>
+        {name}{" "}
+        <button onClick={() => nav(n)}>
+          See all <ArrowUpRight />
+        </button>
+      </h2>
+      {grid(list.slice(0, 3))}
+    </section>
+  );
+  const ask = (
+    <form
+      className="row"
+      onSubmit={(e) => {
+        e.preventDefault();
+        voice.send(query);
+        type("");
+      }}
+    >
+      <input
+        aria-label="Message"
+        placeholder="Ask for a movie or a 15 minute activity…"
+        value={query}
+        onChange={(e) => type(e.target.value)}
+      />
+      <button>Send</button>
+    </form>
+  );
+  const list = ranked.filter((i) =>
+    page === 2 ? screen(i) : i.kind === pages[page],
+  );
+  return (
+    <div
+      className={p.light ? "app light" : "app"}
+      style={
+        { "--accent": colors[mood as keyof typeof colors] } as CSSProperties
+      }
+    >
+      {!p.ready ? (
+        <main className="welcome">
+          <AudioLines size={54} />
+          <h1>Mood Companion</h1>
+          <p>
+            Find a film, a song or a small thing to do. Start manually, or
+            enable a camera session later. Your expression is only a clue. You
+            decide how you feel.
+          </p>
+          {field("name", "What should we call you? (optional)")}
+          <p>
+            Camera, microphone, online listings and journaling start off.
+            Preferences and saves stay in this browser. Voice recognition may
+            send audio to your browser provider.
+          </p>
+          <button className="primary" onClick={() => pref({ ready: true })}>
+            Explore offline <ArrowUpRight />
+          </button>
+        </main>
+      ) : (
+        <>
+          <aside>
+            <strong>
+              <AudioLines />
+              Mood Companion
+            </strong>
+            <nav>
+              {pages.map((name, n) => {
+                const Icon = icons[n];
+                return (
+                  <button
+                    key={n}
+                    aria-current={page === n ? "page" : undefined}
+                    onClick={() => nav(n)}
+                  >
+                    <Icon />
+                    {name}
+                  </button>
+                );
+              })}
+            </nav>
+          </aside>
+          <main>
+            <header>
+              <small>
+                {p.online
+                  ? "Online · " + p.region
+                  : "Offline demo · curated"}{" "}
+              </small>
+              <div className="row">
+                {camera && (
+                  <button className="active" onClick={() => enable(false)}>
+                    <Camera />
+                    Stop camera
+                  </button>
+                )}
+                {(voice.on || voice.state === "Speaking") && (
+                  <button className="active" onClick={voice.stop}>
+                    Stop · {voice.state}
+                  </button>
+                )}
+                <button
+                  aria-label="Toggle theme"
+                  onClick={() => pref({ light: !p.light })}
+                >
+                  {p.light ? <Moon /> : <Sun />}
+                </button>
+              </div>
+            </header>
+            <p>
+              {date.toLocaleString(undefined, {
+                weekday: "long",
+                day: "numeric",
+                month: "long",
+                hour: "2-digit",
+                minute: "2-digit",
+              })}
+            </p>
+            <h1>
+              {page
+                ? pages[page]
+                : "Good " +
+                  (date.getHours() < 12
+                    ? "morning"
+                    : date.getHours() < 18
+                      ? "afternoon"
+                      : "evening") +
+                  (p.name ? ", " + p.name : "")}
+            </h1>
+            {page < 5 && controls}
+            {page < 5 && (
+              <p>
+                {manual
+                  ? "Manually selected"
+                  : snap.until
+                    ? "Snapshot held until " +
+                      new Date(snap.until).toLocaleTimeString()
+                    : "Pick a mood or enable the camera."}{" "}
+                {camera && "Live estimate · " + live}
+              </p>
+            )}
+            {reply && page !== 5 && <p role="status">{reply}</p>}
+            {page < 5 && notice && <p>{notice}</p>}
+            <CameraPanel
+              visible={page === 1 || (page === 0 && camera)}
+              active={camera}
+              setActive={enable}
+              report={report}
+            />
+            {page === 0 && (
+              <>
+                <div className="row shortcuts">
+                  <button onClick={() => nav(1)}>
+                    <ScanFace />
+                    Live monitor
+                  </button>
+                  <button onClick={() => nav(5)}>
+                    <Mic />
+                    Voice assistant
+                  </button>
+                </div>
+                {hero && (
+                  <div className="hero">
+                    {art(hero)}
+                    <div>
+                      <small>Featured · {hero.kind}</small>
+                      <h2>{hero.title}</h2>
+                      <p>{hero.desc}</p>
+                      <p>{hero.why}</p>
+                      <button
+                        className="primary"
+                        onClick={() => {
+                          last.current = hero;
+                          nav(screen(hero) ? 2 : hero.kind === "Music" ? 3 : 4);
+                          filter({ ...filters, q: hero.title });
+                        }}
+                      >
+                        Explore pick <ArrowUpRight />
+                      </button>
+                    </div>
+                  </div>
+                )}
+                {section("Movies & TV", 2, ranked.filter(screen))}
+                {section(
+                  "Music",
+                  3,
+                  ranked.filter((i) => i.kind === "Music"),
+                )}
+                {section(
+                  "Things to do",
+                  4,
+                  ranked.filter((i) => i.kind === "Activities"),
+                )}
+                {p.online ? (
+                  <Online music={false} p={p} initial={p.city} />
+                ) : (
+                  <button onClick={() => nav(9)}>
+                    Enable online listings for events
+                  </button>
+                )}
+                {!!saved.length && section("Saved", 7, saved)}
+                {entries.length > 0 && (
+                  <section>
+                    <h2>Recent moods</h2>
+                    {entries.slice(0, 3).map((e) => (
+                      <button key={e.date} onClick={() => nav(6)}>
+                        {e.mood} · {e.source}
+                      </button>
+                    ))}
+                  </section>
+                )}
+              </>
+            )}
+            {page >= 2 && page <= 4 && (
+              <>
+                <div className="row panel">
+                  <input
+                    placeholder="Search catalogue"
+                    value={f.q}
+                    onChange={(e) => filter({ ...f, q: e.target.value })}
+                  />
+                  {(
+                    ["genre", "language", "year", "place", "cost"] as const
+                  ).map((k) => {
+                    let values = [
+                      ...new Set(
+                        items
+                          .filter((i) =>
+                            page === 2 ? screen(i) : i.kind === pages[page],
+                          )
+                          .map((i) => i[k === "language" ? "lang" : k])
+                          .filter(Boolean),
+                      ),
+                    ];
+                    return values.length ? (
+                      <select
+                        key={k}
+                        aria-label={k}
+                        value={f[k] || ""}
+                        onChange={(e) =>
+                          filter({
+                            ...f,
+                            [k]:
+                              k === "year" ? +e.target.value : e.target.value,
+                          })
+                        }
+                      >
+                        <option value="">Any {k}</option>
+                        {values.map((v) => (
+                          <option key={v}>{v}</option>
+                        ))}
+                      </select>
+                    ) : null;
+                  })}
+                  {page === 2 && p.online && (
+                    <>
+                      <input
+                        placeholder="Provider"
+                        value={f.platform}
+                        onChange={(e) =>
+                          filter({ ...f, platform: e.target.value })
+                        }
+                      />
+                      <input
+                        type="number"
+                        min="0"
+                        max="10"
+                        placeholder="Min rating"
+                        value={f.rating || ""}
+                        onChange={(e) =>
+                          filter({ ...f, rating: +e.target.value })
+                        }
+                      />
+                    </>
+                  )}
+                  <button onClick={() => filter(filters)}>Reset</button>
+                </div>
+                {page === 3 && (
+                  <div className="row">
+                    <h3>Playlists</h3>
+                    {["Ambient", "Pop", "Classical"].map((g) => (
+                      <button
+                        key={g}
+                        onClick={() => filter({ ...filters, genre: g })}
+                      >
+                        {g}
+                      </button>
+                    ))}
+                  </div>
+                )}
+                {grid(list)}
+                {page > 2 && p.online && (
+                  <Online
+                    music={page === 3}
+                    p={p}
+                    initial={page === 3 ? track : p.city}
+                  />
+                )}
+              </>
+            )}
+            {page === 5 && (
+              <div className="panel stack">
+                <p>
+                  Speech recognition may send audio to your browser provider.{" "}
+                  {p.wake
+                    ? "Say “Hey Mood Companion” before each request in this session."
+                    : "Tap Listen for one command."}
+                </p>
+                {voice.controls}
+                {ask}
+                <div aria-live="polite">
+                  {voice.log.map((s, i) => (
+                    <p key={i}>{s}</p>
+                  ))}
+                </div>
+                <button onClick={() => nav(9)}>Voice settings</button>
+              </div>
+            )}
+            {page === 6 && (
+              <Journal
+                entries={entries}
+                set={journal}
+                feedback={fb}
+                enabled={p.history}
+                toggle={() => pref({ history: !p.history })}
+              />
+            )}
+            {page === 7 && (
+              <>
+                {grid(saved)}
+                <h2>Hidden</h2>
+                {items
+                  .filter((i) => fb[i.id]?.hide)
+                  .map((i) => (
+                    <button
+                      key={i.id}
+                      onClick={() => update(i, { hide: false })}
+                    >
+                      Restore {i.title}
+                    </button>
+                  ))}
+              </>
+            )}
+            {page === 8 && preferences}
+            {page === 9 && (
+              <>
+                {privacy}
+                <button
+                  onClick={() => {
+                    if (
+                      confirm("Remove all Mood Companion data in this browser?")
+                    ) {
+                      voice.stop();
+                      enable(false);
+                      ["preferences", "feedback", "journal"].forEach((k) =>
+                        localStorage.removeItem("mc." + k),
+                      );
+                      location.reload();
+                    }
+                  }}
+                >
+                  Erase all local data
+                </button>
+              </>
+            )}
+            <footer>
+              Expression estimates are optional. Check age guidance before
+              watching.{" "}
+              {p.online &&
+                "This product uses the TMDB API but is not endorsed or certified by TMDB. Watch data via JustWatch."}
+            </footer>
+          </main>
+        </>
+      )}
+    </div>
+  );
+}
+createRoot(document.getElementById("root")!).render(<App />);

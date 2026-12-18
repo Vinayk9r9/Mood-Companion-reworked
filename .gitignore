@@ -1,0 +1,29 @@
+.env
+.venv/
+node_modules/
+__pycache__/
+dist/
+*.db
+
+# Python cache
+*.pyc
+.pytest_cache/
+*.pyo
+
+# Local environment files
+.env.*
+!.env.example
+
+# Database files
+*.sqlite
+*.sqlite3
+*.db-wal
+*.db-shm
+
+# Logs and temporary files
+*.log
+*.tmp
+
+# Operating system files
+.DS_Store
+Thumbs.db
