@@ -129,6 +129,7 @@ async def voice_socket(ws: WebSocket):
                 raise ValueError("Enter a wake phrase.")
             wake = WakePhrase(phrase, config.get("sensitivity", "exact"), config.get("alias", ""))
             testing = config.get("test") is True
+            wake_chime = config.get("wakeChime") is True and not testing
             engine = config.get("engine", "vosk")
             if engine not in ("vosk", "whisper"):
                 raise ValueError("Invalid recognizer.")
@@ -192,6 +193,23 @@ async def voice_socket(ws: WebSocket):
                             if command:
                                 break
                             if wake.until and not was_awake:
+                                if wake_chime:
+                                    # Pause capture so the speaker cannot feed the chime
+                                    # back into the recognizer as a command.
+                                    await run_in_threadpool(stream.stop)
+                                    while not audio.empty():
+                                        audio.get_nowait()
+                                    await ws.send_json({"state": "Wake recognized · microphone paused for chime", "cue": "wake", "elapsed_ms": elapsed_ms})
+                                    if await asyncio.wait_for(receiver, 4) != "cue-done":
+                                        return
+                                    receiver = asyncio.create_task(ws.receive_text())
+                                    # Allow the output device's short tail to decay.
+                                    await asyncio.sleep(0.08)
+                                    if receiver.done():
+                                        return
+                                    rec.Reset()
+                                    await run_in_threadpool(stream.start)
+                                    wake.until = time.monotonic() + 8
                                 await ws.send_json({"state": "Awake · say your command", "elapsed_ms": elapsed_ms})
                         await asyncio.sleep(0)
                 if receiver.done():

@@ -150,3 +150,84 @@ class VoiceTests(unittest.TestCase):
                 ws.receive_json()
                 ws.receive_json()
                 self.assertEqual(ws.receive_json(), {"command": "Find a 15 minute activity", "elapsed_ms": 123})
+
+    def test_wake_chime_pauses_and_flushes_microphone(self):
+        transcripts = iter(["hey miku", "recommend music"])
+        events = []
+
+        class Stream:
+            active = True
+            def __init__(self, callback, **kwargs):
+                self.callback = callback
+            def __enter__(self):
+                self.callback(b"wake", 0, None, None)
+                self.callback(b"stale", 0, None, None)
+                return self
+            def __exit__(self, *args):
+                events.append("closed")
+            def stop(self):
+                self.active = False
+                events.append("paused")
+            def start(self):
+                self.active = True
+                events.append("resumed")
+                self.callback(b"command", 0, None, None)
+
+        class Rec:
+            def AcceptWaveform(self, data):
+                events.append(data)
+                return True
+            def Result(self):
+                return json.dumps({"text": next(transcripts)})
+            def Reset(self):
+                events.append("reset")
+
+        class Device:
+            RawInputStream = Stream
+
+        with TestClient(app) as client, patch("local_voice.open_recognizer", return_value=(Device, Rec(), 16000)):
+            with client.websocket_connect("/api/voice", headers={"origin": "http://testserver"}) as ws:
+                ws.send_json({"enable": True, "phrase": "hey miku", "wakeChime": True})
+                ws.receive_json()
+                ws.receive_json()
+                cue = ws.receive_json()
+                self.assertEqual(cue["cue"], "wake")
+                self.assertEqual(events, [b"wake", "paused"])
+                ws.send_text("cue-done")
+                self.assertIn("Awake", ws.receive_json()["state"])
+                self.assertEqual(ws.receive_json()["command"], "recommend music")
+                self.assertEqual(events, [b"wake", "paused", "reset", "resumed", b"command", "closed"])
+
+    def test_disconnect_during_chime_does_not_resume_capture(self):
+        events = []
+
+        class Stream:
+            active = True
+            def __init__(self, callback, **kwargs):
+                self.callback = callback
+            def __enter__(self):
+                self.callback(b"wake", 0, None, None)
+                return self
+            def __exit__(self, *args):
+                events.append("closed")
+            def stop(self):
+                events.append("paused")
+            def start(self):
+                events.append("resumed")
+
+        class Rec:
+            def AcceptWaveform(self, data):
+                return True
+            def Result(self):
+                return json.dumps({"text": "hey miku"})
+
+        class Device:
+            RawInputStream = Stream
+
+        with TestClient(app) as client, patch("local_voice.open_recognizer", return_value=(Device, Rec(), 16000)):
+            with client.websocket_connect("/api/voice", headers={"origin": "http://testserver"}) as ws:
+                ws.send_json({"enable": True, "phrase": "hey miku", "wakeChime": True})
+                ws.receive_json()
+                ws.receive_json()
+                self.assertEqual(ws.receive_json()["cue"], "wake")
+            self.assertEqual(events, ["paused", "closed"])

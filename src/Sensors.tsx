@@ -204,6 +204,7 @@ export function useVoice(
 ) {
   const rec = useRef<any>(null),
     socket = useRef<WebSocket | null>(null),
+    audioContext = useRef<AudioContext | null>(null),
     [state, status] = useState("Idle"),
     [log, setLog] = useState<string[]>([]),
     [on, setOn] = useState(false),
@@ -234,6 +235,9 @@ export function useVoice(
     r?.abort();
     ws?.close();
     window.speechSynthesis?.cancel();
+    const ctx = audioContext.current;
+    audioContext.current = null;
+    if (ctx) void ctx.close().catch(() => {});
     status("Idle");
     setOn(false);
     setDictation(false);
@@ -284,11 +288,47 @@ export function useVoice(
       window.speechSynthesis.speak(u);
     } else done();
   }
+  // Original two-note tone, generated locally. No sound files or network calls.
+  function playWakeChime(): Promise<void> {
+    const ctx = audioContext.current;
+    if (!ctx || ctx.state !== "running") return Promise.resolve();
+    const start = ctx.currentTime + 0.015;
+    return new Promise((resolve) => {
+      [660, 880].forEach((frequency, i) => {
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        const at = start + i * 0.085;
+        osc.type = "sine";
+        osc.frequency.value = frequency;
+        gain.gain.setValueAtTime(0, at);
+        gain.gain.linearRampToValueAtTime(0.15, at + 0.015);
+        gain.gain.linearRampToValueAtTime(0, at + 0.08);
+        osc.connect(gain).connect(ctx.destination);
+        osc.onended = () => {
+          osc.disconnect();
+          gain.disconnect();
+          if (i === 1) resolve();
+        };
+        osc.start(at);
+        osc.stop(at + 0.09);
+      });
+    });
+  }
   function startLocal(test = false, dictate = false) {
     const phrase = p.wakePhrase.trim();
     if (!dictate && !validWake) {
       status("Enter 2–8 English words in Voice settings.");
       return;
+    }
+    // Unlock audio from the explicit Start listening click, not a later socket event.
+    if (!test && !dictate && p.wakeChime) {
+      try {
+        const ctx = new AudioContext();
+        audioContext.current = ctx;
+        void ctx.resume().catch(() => {});
+      } catch {
+        // Visual wake status still works on browsers without Web Audio.
+      }
     }
     setTestResult(null);
     setLatency(null);
@@ -313,6 +353,7 @@ export function useVoice(
                   sensitivity: p.wakeSensitivity,
                   alias: p.wakeAlias.trim(),
                   engine: p.wakeEngine,
+                  wakeChime: !test && p.wakeChime,
                   test,
                 },
           ),
@@ -335,6 +376,14 @@ export function useVoice(
         stop();
         setTestResult(data.testResult);
         status("Wake phrase test complete · microphone off");
+      } else if (data.cue === "wake") {
+        status(data.state);
+        void playWakeChime()
+          .catch(() => {})
+          .then(() => {
+            if (socket.current === ws && ws.readyState === WebSocket.OPEN)
+              ws.send("cue-done");
+          });
       } else if (data.command) send(data.command, ws);
       else if (data.state) {
         status(data.state);

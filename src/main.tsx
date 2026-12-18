@@ -294,7 +294,11 @@ function App() {
           type="checkbox"
           checked={!!p[key]}
           onChange={() => {
-            if (key === "wake" || key === "autoFinishDictation") {
+            if (
+              key === "wake" ||
+              key === "autoFinishDictation" ||
+              key === "wakeChime"
+            ) {
               voice.stop();
               voice.clearTest();
             }
@@ -318,6 +322,7 @@ function App() {
       {toggle("light", "Light theme")}
       {toggle("wake", "Use offline continuous wake-phrase mode")}
       {field("wakePhrase", "Wake phrase (2–8 English words)")}
+      {toggle("wakeChime", "Play a chime when the assistant wakes")}
       <label>
         Offline wake and command speech engine
         <select
@@ -974,7 +979,7 @@ function App() {
               <div className="panel stack">
                 <p>
                   {p.wake
-                    ? `Local microphone stays active until stopped or the tab closes. Say “${p.wakePhrase}” followed by your command, or say the phrase and then speak within 8 seconds. Only enable it when everyone nearby agrees. Audio stays on this PC.`
+                    ? `Local microphone stays active until stopped or the tab closes. Say “${p.wakePhrase}” followed by your command, or say the phrase, wait for ${p.wakeChime ? "the chime" : "the Awake indicator"}, then speak within 8 seconds. Only enable it when everyone nearby agrees. Audio stays on this PC.`
                     : "Tap Listen for one command. Browser speech recognition may send audio to your browser provider."}
                 </p>
                 {voice.controls}

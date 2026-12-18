@@ -60,7 +60,7 @@ Rebuild with `npm.cmd ci` and `npm.cmd run build`, then start the server normall
 
 1. Open Privacy, choose **Use offline continuous wake-phrase mode**, and enter a distinctive 2–8-word English phrase such as "Hello Blue Sky". Enable **Read answers aloud** if desired.
 2. Go to Assistant and click **Start local listening**. This explicitly activates the Windows default input device for that session only. Make sure nearby people consent.
-3. Wait for standby, then say "Hello Blue Sky, recommend a movie", or say the wake phrase alone and follow it with a command within eight seconds.
+3. Wait for standby, then say "Hello Blue Sky, recommend a movie", or say the wake phrase alone, wait for the short activation chime, and follow it with a command within eight seconds. The original two-note cue plays locally and capture pauses briefly during the sound to avoid feedback. Disable **Play a chime when the assistant wakes** in Privacy if desired. A combined wake phrase and command still runs directly without a chime.
 4. The existing command handler executes the request. Microphone capture pauses while the assistant processes and speaks, and then returns to standby.
 5. Minimize the browser or navigate within the app; listening continues while the tab and local server remain running. Use **Stop voice** in the header or **Stop listening** on Assistant (or say the wake phrase followed by "stop listening"). Changing the phrase, closing/reloading the tab, or stopping the server ends the session. There is no auto-start.
 
