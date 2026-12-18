@@ -197,12 +197,18 @@ export function CameraPanel({
     </section>
   );
 }
-export function useVoice(p: Pref, run: (q: string) => string) {
+export function useVoice(
+  p: Pref,
+  run: (q: string) => string,
+  insertDictation: (text: string) => void,
+) {
   const rec = useRef<any>(null),
     socket = useRef<WebSocket | null>(null),
     [state, status] = useState("Idle"),
     [log, setLog] = useState<string[]>([]),
     [on, setOn] = useState(false),
+    [dictation, setDictation] = useState(false),
+    [recording, setRecording] = useState(false),
     [testResult, setTestResult] = useState<{
       heard: string;
       matched: boolean;
@@ -213,9 +219,11 @@ export function useVoice(p: Pref, run: (q: string) => string) {
     validPhrase(p.wakePhrase) &&
     (!p.wakeAlias.trim() || validPhrase(p.wakeAlias));
   const latest = useRef(run),
-    settings = useRef(p);
+    settings = useRef(p),
+    insert = useRef(insertDictation);
   latest.current = run;
   settings.current = p;
+  insert.current = insertDictation;
 
   function stop() {
     const r = rec.current,
@@ -227,6 +235,8 @@ export function useVoice(p: Pref, run: (q: string) => string) {
     window.speechSynthesis?.cancel();
     status("Idle");
     setOn(false);
+    setDictation(false);
+    setRecording(false);
   }
   function stopBrowser() {
     if (!socket.current) stop();
@@ -273,9 +283,9 @@ export function useVoice(p: Pref, run: (q: string) => string) {
       window.speechSynthesis.speak(u);
     } else done();
   }
-  function startLocal(test = false) {
+  function startLocal(test = false, dictate = false) {
     const phrase = p.wakePhrase.trim();
-    if (!validWake) {
+    if (!dictate && !validWake) {
       status("Enter 2–8 English words in Voice settings.");
       return;
     }
@@ -283,17 +293,22 @@ export function useVoice(p: Pref, run: (q: string) => string) {
     const ws = new WebSocket("ws://" + location.host + "/api/voice");
     socket.current = ws;
     setOn(true);
+    setDictation(dictate);
     status("Connecting to local voice service");
     ws.onopen = () => {
       if (socket.current === ws)
         ws.send(
-          JSON.stringify({
-            enable: true,
-            phrase,
-            sensitivity: p.wakeSensitivity,
-            alias: p.wakeAlias.trim(),
-            test,
-          }),
+          JSON.stringify(
+            dictate
+              ? { enable: true, mode: "dictation" }
+              : {
+                  enable: true,
+                  phrase,
+                  sensitivity: p.wakeSensitivity,
+                  alias: p.wakeAlias.trim(),
+                  test,
+                },
+          ),
         );
     };
     ws.onmessage = (event) => {
@@ -302,12 +317,21 @@ export function useVoice(p: Pref, run: (q: string) => string) {
       if (data.error) {
         stop();
         status(data.error);
+      } else if (typeof data.dictation === "string") {
+        stop();
+        if (data.dictation.trim()) {
+          insert.current(data.dictation.trim());
+          status("Dictation ready · review and send");
+        } else status("No speech recognized · try again");
       } else if (data.testResult) {
         stop();
         setTestResult(data.testResult);
         status("Wake phrase test complete · microphone off");
       } else if (data.command) send(data.command, ws);
-      else if (data.state) status(data.state);
+      else if (data.state) {
+        status(data.state);
+        if (dictate) setRecording(data.recording === true);
+      }
     };
     ws.onerror = () => {
       if (socket.current !== ws) return;
@@ -378,6 +402,41 @@ export function useVoice(p: Pref, run: (q: string) => string) {
       startLocal(true);
     },
     log,
+    dictating: dictation,
+    dictationControls: (
+      <div className="row">
+        <button
+          type="button"
+          disabled={on}
+          onClick={() => {
+            stop();
+            startLocal(false, true);
+          }}
+        >
+          <Mic /> Dictate message (offline)
+        </button>
+        {dictation && (
+          <>
+            <button
+              type="button"
+              disabled={!recording}
+              onClick={() => {
+                if (socket.current?.readyState === WebSocket.OPEN) {
+                  setRecording(false);
+                  status("Finishing dictation");
+                  socket.current.send("finish");
+                }
+              }}
+            >
+              Finish dictation
+            </button>
+            <button type="button" onClick={stop}>
+              Cancel dictation
+            </button>
+          </>
+        )}
+      </div>
+    ),
     controls: (
       <div className="row">
         <button
@@ -389,7 +448,7 @@ export function useVoice(p: Pref, run: (q: string) => string) {
           {on ? "Stop listening" : p.wake ? "Start local listening" : "Listen"}
         </button>
         <span aria-live="polite">
-          {!on && p.wake && !validWake
+          {!on && p.wake && !validWake && state === "Idle"
             ? "Enter 2–8 English words in Voice settings."
             : state}
         </span>

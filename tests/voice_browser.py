@@ -15,7 +15,12 @@ with sync_playwright() as pw:
         sockets.append(ws)
         def incoming(message):
             messages.append(message)
-            if message == "resume":
+            if message == "finish":
+                ws.send(json.dumps({"state": "Transcribing locally · microphone off", "recording": False}))
+                ws.send(json.dumps({"dictation": "Find a relaxing movie for tonight."}))
+            elif message != "resume" and json.loads(message).get("mode") == "dictation":
+                ws.send(json.dumps({"state": "Dictating · microphone on", "recording": True}))
+            elif message == "resume":
                 ws.send(json.dumps({"state": "Standby · waiting for wake phrase"}))
             else:
                 ws.send(json.dumps({"state": "Standby · waiting for wake phrase"}))
@@ -43,6 +48,12 @@ with sync_playwright() as pw:
     page.get_by_role("button", name="Assistant", exact=True).click()
     page.get_by_role("button", name="Start local listening").wait_for()
     assert len(sockets) == 1
+    page.get_by_role("button", name="Dictate message (offline)").click()
+    page.get_by_role("button", name="Finish dictation").click()
+    page.get_by_label("Message").wait_for()
+    assert page.get_by_label("Message").input_value() == "Find a relaxing movie for tonight."
+    assert page.get_by_role("heading", name="Assistant").count() == 1
+    assert len(sockets) == 2
     assert not errors, errors
     browser.close()
     print("Local voice frontend lifecycle PASS")

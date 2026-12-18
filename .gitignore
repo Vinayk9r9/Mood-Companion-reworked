@@ -30,3 +30,4 @@ Thumbs.db
 
 # Optional downloaded speech models
 models/vosk-model*/
+models/faster-whisper*/

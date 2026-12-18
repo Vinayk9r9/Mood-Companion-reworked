@@ -42,6 +42,7 @@ a {
 }
 button,
 input,
+textarea,
 select {
   background: var(--surface);
   border: 1px solid var(--line);
@@ -434,7 +435,8 @@ progress {
   width: 100%;
   accent-color: var(--accent);
 }
-form input {
+form input,
+form textarea {
   flex: 1;
   min-width: 130px;
 }
@@ -555,4 +557,10 @@ footer {
   .hero .scene svg {
     display: none;
   }
+}
+
+form textarea {
+  font: inherit;
+  color: var(--ink);
+  resize: vertical;
 }

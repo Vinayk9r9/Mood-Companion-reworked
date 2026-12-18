@@ -247,7 +247,9 @@ function App() {
         : "Nothing fits. Try a longer time.",
     );
   }
-  const voice = useVoice(p, command);
+  const voice = useVoice(p, command, (text) =>
+    type((old) => (old.trim() ? old.trimEnd() + " " + text : text)),
+  );
   useEffect(() => {
     function off() {
       if (document.hidden) {
@@ -662,13 +664,14 @@ function App() {
         type("");
       }}
     >
-      <input
+      <textarea
+        rows={2}
         aria-label="Message"
         placeholder="Ask for a movie or a 15 minute activity…"
         value={query}
         onChange={(e) => type(e.target.value)}
       />
-      <button>Send</button>
+      <button disabled={voice.dictating}>Send</button>
     </form>
   );
   const list = ranked.filter((i) =>
@@ -952,6 +955,12 @@ function App() {
                     : "Tap Listen for one command. Browser speech recognition may send audio to your browser provider."}
                 </p>
                 {voice.controls}
+                {voice.dictationControls}
+                <p>
+                  Dictate up to 30 seconds, then finish and review the text
+                  before sending. Stop wake listening first. Dictation stays on
+                  this PC; only enable it when nearby people agree.
+                </p>
                 {ask}
                 <div aria-live="polite">
                   {voice.log.map((s, i) => (

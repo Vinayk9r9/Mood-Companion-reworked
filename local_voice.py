@@ -9,6 +9,7 @@ from queue import Queue, Empty, Full
 
 from fastapi import WebSocket, WebSocketDisconnect
 from starlette.concurrency import run_in_threadpool
+from local_dictation import dictate
 
 MODEL = Path(__file__).parent / "models" / "vosk-model-small-en-us-0.15"
 session_lock = asyncio.Lock()
@@ -120,6 +121,9 @@ async def voice_socket(ws: WebSocket):
             config = await asyncio.wait_for(ws.receive_json(), 5)
             if not isinstance(config, dict) or config.get("enable") is not True:
                 raise ValueError("Enable local listening explicitly.")
+            if config.get("mode") == "dictation":
+                await dictate(ws)
+                return
             phrase = config.get("phrase")
             if not isinstance(phrase, str):
                 raise ValueError("Enter a wake phrase.")

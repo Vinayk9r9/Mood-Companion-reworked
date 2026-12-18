@@ -68,6 +68,20 @@ Vosk recognizes English speech locally using the supplied model and matches the 
 
 Automated checks: `npm.cmd test` and `.\.venv\Scripts\python.exe -m unittest discover tests`. Check actual microphone recognition, minimized-window operation, repeated commands, and release on stop on your Windows device.
 
+## Optional offline dictation (Faster Whisper)
+
+Dictation is separate from continuous Vosk wake-phrase mode. On Windows, stop the server and run these commands from **D:\Project\Mood-Companion**:
+
+```powershell
+.\.venv\Scripts\python.exe -m pip install -r requirements-dictation.txt
+.\.venv\Scripts\python.exe -c "from huggingface_hub import snapshot_download; snapshot_download('Systran/faster-whisper-base', local_dir='models/faster-whisper-base', allow_patterns=['config.json','model.bin','tokenizer.json','vocabulary.txt'])"
+npm.cmd run build
+```
+
+The first setup requires internet access; after the download, the app loads the local multilingual base model on CPU using INT8. It does not upload audio or silently download a replacement model during dictation. To benchmark a different locally installed compatible model, set `WHISPER_MODEL_PATH` to its directory before starting the server. Downloaded models are ignored by Git.
+
+On Assistant, stop any wake-listening session, then choose **Dictate message (offline)**. Wait for the recording indicator, speak, and click **Finish dictation**. Capture ends automatically after 30 seconds. The microphone is released before inference. The resulting text is appended to your editable message box; review it and press Send to use the existing command handler. **Cancel dictation**, closing the application tab or stopping the server ends capture. Audio is processed in bounded memory and discarded; no recordings are saved. The selected Vosk wake phrase and browser one-command mode are unaffected. Recognition depends on the model and device; review the transcript before sending.
+
 ## Optional providers
 
 Copy .env.example to .env beside server.py. Set TMDB_TOKEN to a TMDB API read access token and TICKETMASTER_KEY to a Discovery API consumer key. Restart and enable online listings in Privacy. Only configure providers you use. Apple track lookup uses public search. Select Look up track, then Search. Events require a city search. Check final prices, distance, age rules and availability with providers. Missing results do not prove unavailability.
