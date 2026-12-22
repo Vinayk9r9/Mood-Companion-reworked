@@ -1,11 +1,8 @@
 import { colors, moods, type Feedback, items } from "./core.ts";
 import { useState } from "react";
-export type Entry = {
-  date: number;
-  mood: string;
-  source: string;
-  note: string;
-};
+import { MoodGraph } from "./MoodGraph.tsx";
+import type { MoodEntry } from "./moodHistory.ts";
+export type Entry = MoodEntry;
 const day = (d: number) =>
   new Date(d - new Date(d).getTimezoneOffset() * 60000)
     .toISOString()
@@ -16,12 +13,18 @@ export function Journal({
   feedback,
   enabled,
   toggle,
+  current,
+  currentSource,
+  onLog,
 }: {
   entries: Entry[];
   set: (e: Entry[]) => void;
   feedback: Feedback;
   enabled: boolean;
   toggle: () => void;
+  current: string;
+  currentSource: string;
+  onLog: () => void;
 }) {
   const [period, periodSet] = useState(7),
     [date, choose] = useState("");
@@ -75,10 +78,12 @@ export function Journal({
             Clear entries
           </button>
         </div>
-        <p>
-          Optional. Saves manual check-ins and new camera snapshots on this
-          browser. Never a diagnosis.
-        </p>
+        <p>Optional. Saves manual check-ins, your self-reported moods and camera estimates on this browser only. Never a diagnosis.</p>
+        <button disabled={!enabled || current === "Uncertain"} onClick={onLog}>
+          Log current {currentSource === "camera" ? "estimate" : "mood"} · {current}
+        </button>
+        <MoodGraph entries={shown} />
+        <h3>Mood counts in this period</h3>
         {moods.map((m) => {
           let n = shown.filter((e) => e.mood === m).length;
           return n ? (
@@ -95,8 +100,8 @@ export function Journal({
         })}
       </div>
       <h2>Timeline · {shown.length}</h2>
-      {shown.map((e) => (
-        <div className="row panel" key={e.date}>
+      {shown.map((e, index) => (
+        <div className="row panel" key={e.date + ":" + index}>
           {new Date(e.date).toLocaleString()} · {e.source}
           <select
             aria-label="Correct mood"

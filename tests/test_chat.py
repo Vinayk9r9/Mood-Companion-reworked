@@ -28,25 +28,22 @@ class ChatTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(body["messages"]), 6)
         self.assertNotIn("tools", body)
         self.assertEqual(body["messages"][-1]["content"], "What is jazz?")
-        self.assertEqual(body["options"]["num_predict"], 128)
+        self.assertEqual(body["options"]["num_predict"], 160)
         self.assertEqual(body["keep_alive"], "15m")
 
-    async def test_missing_compact_model_uses_existing_legacy_only(self):
+    async def test_missing_compact_model_does_not_run_legacy(self):
+        import httpx
         client = AsyncMock()
-        missing = MagicMock(status_code=404)
-        success = MagicMock(status_code=200)
-        success.json.return_value = {"message": {"content": "Hello."}}
-        client.post.side_effect = [missing, success]
+        request = httpx.Request("POST", URL)
+        missing = httpx.Response(404, request=request)
+        client.post.return_value = missing
         manager = AsyncMock()
         manager.__aenter__.return_value = client
-        with patch.dict("os.environ", {"LOCAL_CHAT_MODEL": MODEL}), patch("local_chat.httpx.AsyncClient", return_value=manager):
-            answer = await chat_answer("Hello", [])
-        self.assertEqual(answer.model, LEGACY_MODEL)
-        first, second = [call.kwargs["json"] for call in client.post.call_args_list]
-        self.assertEqual(first["model"], MODEL)
-        self.assertEqual(second["model"], LEGACY_MODEL)
-        self.assertFalse(second["think"])
-        self.assertTrue(second["messages"][-1]["content"].endswith("/no_think"))
+        with patch.dict("os.environ", {"LOCAL_CHAT_MODEL": LEGACY_MODEL}), patch("local_chat.httpx.AsyncClient", return_value=manager):
+            with self.assertRaises(httpx.HTTPStatusError):
+                await chat_answer("Hello", [])
+        self.assertEqual(client.post.await_count, 1)
+        self.assertEqual(client.post.call_args.kwargs["json"]["model"], MODEL)
 
     async def test_no_fallback_on_timeout_or_unapproved_model(self):
         manager = AsyncMock()
@@ -69,8 +66,15 @@ class FinalAnswerTests(unittest.TestCase):
             self.assertEqual(final_text({"message": {"content": raw}, "done_reason": "stop"}), "Hello!")
         self.assertEqual(final_text({"message": {"thinking": "placeholder", "content": "Answer"}}), "Answer")
 
-    def test_complete_sentence_at_limit(self):
-        self.assertEqual(final_text({"message": {"content": "Jazz is a genre. It also"}, "done_reason": "length"}), "Jazz is a genre.")
+    def test_no_partial_sentence_salvage_or_unmarked_deliberation(self):
+        for text, reason in (
+            ("A complete sentence. It also", "length"),
+            ("Okay, the user wants an answer. I need to respond.", "length"),
+            ("Okay, the user wants an answer. I need to respond.", "stop"),
+            ("Let me check the conversation history.", "stop"),
+        ):
+            with self.assertRaises(IncompleteAnswer):
+                final_text({"message": {"content": text}, "done_reason": reason})
 
     def test_incomplete_or_truncated_response_is_rejected(self):
         for response in (

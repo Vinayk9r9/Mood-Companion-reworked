@@ -268,7 +268,7 @@ async def local_chat(body: ChatRequest):
         can_fallback = body.mode == "auto" and body.hosted_consent and hosted_config() is not None
         try:
             answer = await asyncio.wait_for(chat_answer(body.question, body.history),
-                                           12 if can_fallback else 78)
+                                           12 if can_fallback else 35)
             return {"answer": answer.answer, "source": "local", "model": answer.model,
                     "elapsed_ms": round((time.perf_counter() - started) * 1000),
                     "timing": answer.timing}
@@ -279,7 +279,7 @@ async def local_chat(body: ChatRequest):
                 elif isinstance(exc, IncompleteAnswer):
                     detail = "Local model did not finish a usable answer. Try a shorter question."
                 elif isinstance(exc, httpx.HTTPStatusError) and exc.response.status_code == 404:
-                    detail = "No supported local model found. Check ollama list or install qwen2.5:1.5b."
+                    detail = "Compact model missing. Run ollama pull qwen2.5:1.5b, then try again."
                 else:
                     detail = "Local Q&A model unavailable. Check Ollama setup."
                 raise HTTPException(503, detail) from exc

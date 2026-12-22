@@ -5,7 +5,7 @@ from urllib.parse import urlsplit
 
 import httpx
 
-from local_chat import SYSTEM
+from local_chat import SYSTEM, final_text
 
 
 def hosted_config():
@@ -56,4 +56,4 @@ async def hosted_answer(question, history):
         output = message.get("content") if isinstance(message, dict) else None
         if not isinstance(output, str) or not output.strip():
             raise ValueError("No hosted model answer")
-        return output.strip()[:750]
+        return final_text({"message": {"content": output}, "done_reason": choices[0].get("finish_reason")})

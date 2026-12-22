@@ -582,3 +582,20 @@ form textarea {
   color: var(--ink);
   resize: vertical;
 }
+
+.mood-graph-section { margin: 18px 0; }
+.mood-graph-scroll { overflow-x: auto; padding-bottom: 8px; }
+.mood-graph { display: grid; min-width: max-content; align-items: center; }
+.mood-graph-row { display: contents; }
+.mood-graph-label { position: sticky; left: 0; z-index: 1; padding: 7px 8px 7px 0; font-size: .85rem; background: var(--surface); }
+.mood-graph-cell { display: grid; place-items: center; height: 32px; border-bottom: 1px solid #81818a35; }
+.mood-dot { display: block; width: 14px; height: 14px; border-radius: 50%; background: currentColor; border: 2px solid currentColor; }
+.mood-dot.estimated { background: transparent; }
+.mood-graph-tick { text-align: center; font-size: .75rem; opacity: .7; }
+.fun-card { color: #fff; background: linear-gradient(140deg,#34345e,#675494); border-radius: 18px; padding: 24px; text-align: center; max-width: 520px; width: 100%; margin: 0 auto; }
+.fun-card p {font-size: 1.1rem;}
+.fun-card h3 {font-size: 1.45rem; line-height: 1.25; margin: 10px 0;}
+.fun-face {font-size: clamp(75px, 16vw, 140px); line-height: 1.2; padding: 12px;}
+.soundboard-grid {display: grid; grid-template-columns: repeat(auto-fit,minmax(128px,1fr)); gap: 10px;}
+.soundboard-grid button {min-height: 54px; text-align: left; font-weight: 650;}
+.soundboard-grid button[aria-pressed="true"] {outline: 2px solid var(--accent);}

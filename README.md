@@ -144,7 +144,7 @@ npm.cmd run build
 python -m uvicorn server:app --host 127.0.0.1 --port 8000
 ```
 
-Source: [kokoro-onnx](https://github.com/thewh1teagle/kokoro-onnx), model files v1.1. The optional model files are ignored by Git. The app never downloads a model automatically. In Privacy, enable Read answers aloud, choose Kokoro, select a voice and set speaking speed. First try a typed command, then try hands-free listening. The backend generates short English text segments in a worker thread and streams mono 24 kHz PCM to browser playback. The UI displays first audio queued time (includes local HTTP, initial model load and synthesis, not hardware playback latency). The camera and local recognizer remain unchanged; the recognizer's microphone closes during command execution and speech, and standby resumes after a short output tail. Interrupt response stops queued audio and returns a paused local session to standby; Stop voice ends the listening session. Voice recognition cannot hear an interrupt while playback is underway; use the visible button. Browser fallback in Kokoro mode is limited to a voice marked local by the browser, otherwise text remains available. Mid-stream failures do not replay the full response. An in-progress ONNX segment may finish in the worker even after interruption; no new segments are requested. No audio files are saved.
+Source: [kokoro-onnx](https://github.com/thewh1teagle/kokoro-onnx), model files v1.1. The optional model files are ignored by Git. The app never downloads a model automatically. In Privacy, enable Read answers aloud, choose Kokoro, select a voice and set speaking speed. First try a typed command, then try hands-free listening. The backend generates short English text segments in a worker thread and streams mono 24 kHz PCM to browser playback. The UI displays first audio queued time (includes local HTTP, initial model load and synthesis, not hardware playback latency). The camera and local recognizer remain unchanged; the recognizer's microphone closes during command execution and speech, and standby resumes after a short output tail. Interrupt response stops queued audio and returns a paused local session to standby; Stop voice ends the listening session. Voice recognition cannot hear an interrupt while playback is underway; use the visible button. Browser fallback in Kokoro mode is limited to a voice marked local by the browser, otherwise text remains available. Mid-stream failures may restart the answer once using an installed offline system voice. An in-progress ONNX segment may finish in the worker even after interruption; no new segments are requested. No audio files are saved.
 
 Acceptance test: compare first audio queued time on the first and second command; enable camera and local Whisper (with explicit permissions), then repeat the same commands. Record camera inference and Whisper transcription latencies before and during speech, and check automatic standby, interrupt, rate/voice selection, and no self-trigger. Real model inference, Windows audio output, and combined performance require local testing.
 
@@ -184,22 +184,23 @@ If no eligible hosted service is configured or it fails, the built-in app comman
 
 ## Fast assistant beta and response timing
 
-The default local model is now Qwen2.5 1.5B, a compact instruction model without
-a dedicated deliberation mode. If it is not installed, the adapter tries the
-previous Qwen3 4B model once, only on a model-not-found response. Other failures
-do not trigger another local generation. No downloads or model loading happen
-until a user explicitly chooses local AI and requests an answer. To force the
-previous model, set `LOCAL_CHAT_MODEL=qwen3:4b` in the backend's local .env
-and restart it. Leave the variable unset for the compact default.
+The local assistant uses Qwen2.5 1.5B, a compact instruction model without
+a dedicated deliberation mode. Install it explicitly with
+`ollama pull qwen2.5:1.5b`. If it is missing, the app reports that instead
+of falling back to Qwen3 4B. An old `LOCAL_CHAT_MODEL=qwen3:4b` setting is
+migrated to the compact model automatically. Truncated answers and recognizable
+unmarked deliberation are rejected before display or speech. The guard is not
+a guarantee that a language model will never produce inaccurate text.
+No downloads or model loading happen until explicitly requested.
 For optional prewarming, run `ollama run qwen2.5:1.5b ""` yourself.
 The model remains loaded for up to 15 minutes after a request; that uses RAM/VRAM.
 
 Short greetings and thanks bypass the model entirely. A smaller history and
-128-token answer cap reduce generation work. The app shows total Q&A request
+160-token local answer cap reduce generation work. The app shows total Q&A request
 time, the actual local model, and model-load time when Ollama provides it.
 Automatic mode gives the local request up to 12 seconds before falling back
 only when hosted sharing is separately authorized AND configured; Local mode
-continues to allow cold starts. Hosted mode skips local inference altogether.
+has a 35-second total deadline, including loading. Hosted mode skips local inference altogether.
 
 With the server running, benchmark the local engine from
 **D:\Project\Mood-Companion**:
@@ -217,3 +218,34 @@ complete-answer check prevents leaking model deliberation into text or audio.
 Kokoro's smooth/streamed playback choices and all wake, microphone and privacy
 controls are unchanged. Hosted AI still requires an authorized service and
 consent; no provider keys are included.
+
+## Conversational mood, journal graph and activities
+
+When the assistant offers picks, say “my mood is happy now” or “I feel sad”.
+The app updates the manual mood immediately, discards stale picks, and refreshes
+the same recommendation category based on the new context. It also accepts
+“I'm happy, recommend a movie” and “How about [offered title]?”.
+When there are no pending picks, a standalone self-report offers activities.
+“Recommend activities” or “What should I do?” offers up to three existing
+catalogue activities, prioritizing the selected mood in Match mode. Choose a
+number or title to see its description. Change mode still uses the chosen target;
+Surprise remains general discovery. This is not medical or mental-health advice.
+
+Enable the local Journal to record self-reports and camera estimates. The mood
+history graph displays the latest 60 check-ins in the selected date period;
+hollow dots identify camera estimates and filled dots identify confirmed or
+self-reported entries. The x-axis is check-in order, not evenly spaced time.
+Uncertain estimates are not logged. Repeated identical camera estimates within
+five minutes are deduplicated, and new entries are bounded to 1000. Journal
+storage, correction, deletion and export remain on the device. No raw audio or
+camera frames are saved. Turn journaling off to stop recording new entries.
+
+Fun mode provides original offline meme-style captions matched to a held mood
+snapshot, plus an eight-button soundboard and optional generated card sound effects. Use latest mood to refresh
+the snapshot. Audio only starts on request and stops listening before playback.
+It does not fetch popular copyrighted memes, video clips or original meme audio.
+Online reviewed, appropriately licensed clip integration is a separate feature.
+
+If Kokoro fails mid-playback, the response can restart once using an installed
+offline system voice; if no local voice is available, text remains visible.
+Real-device speech quality and compact inference latency still require testing.

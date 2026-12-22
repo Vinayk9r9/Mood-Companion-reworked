@@ -41,34 +41,31 @@ def final_text(data):
     output = re.split(r"</think\s*>", output, flags=re.IGNORECASE)[-1].strip()
     if re.search(r"</?think(?:\s|>|$)", output, re.IGNORECASE):
         raise IncompleteAnswer("Unfinished model deliberation")
-    if data.get("done_reason") == "length":
-        # Short spoken answers may reach the token cap. Retain only complete sentences.
-        endings = list(re.finditer(r"[.!?](?=\s|$)", output))
-        output = output[:endings[-1].end()].strip() if endings else ""
-    if not output:
+    # A token-limited reply is not a final answer. Never recover sentences
+    # from truncated deliberation (even if they contain punctuation).
+    if data.get("done_reason") == "length" or not output:
         raise IncompleteAnswer("No complete final answer")
+    if re.match(r"^(?:okay[,.:]?\s+)?(?:the user\b|let me (?:think|check|reason|consider)\b|i need to (?:respond|answer|consider|check)\b|i should (?:respond|answer|consider)\b|first,? (?:i need|i should|let me)\b)", output, re.IGNORECASE):
+        raise IncompleteAnswer("Model returned deliberation instead of an answer")
     return output[:750]
 
 
 def requested_model():
-    # Allow only known local tags; never request an arbitrary/cloud model.
+    # Migrate the previous config automatically. Never silently run the
+    # slower reasoning model, even when the compact model is missing.
     value = os.getenv("LOCAL_CHAT_MODEL", MODEL).strip()
-    if value not in (MODEL, LEGACY_MODEL):
+    if value not in (MODEL, LEGACY_MODEL, ""):
         raise ValueError("Unsupported LOCAL_CHAT_MODEL")
-    return value
+    return MODEL
 
 
 def request_body(model, question, history):
-    legacy = model == LEGACY_MODEL
-    messages = [{"role": "system", "content": SYSTEM + (" /no_think" if legacy else "")}]
+    messages = [{"role": "system", "content": SYSTEM}]
     messages.extend({"role": turn.role, "content": turn.content[:350]} for turn in history[-4:])
-    messages.append({"role": "user", "content": question + ("\n/no_think" if legacy else "")})
-    body = {"model": model, "messages": messages, "stream": False,
-            "options": {"num_ctx": 2048, "num_predict": 320 if legacy else 128, "temperature": 0.3},
+    messages.append({"role": "user", "content": question})
+    return {"model": model, "messages": messages, "stream": False,
+            "options": {"num_ctx": 2048, "num_predict": 160, "temperature": 0.3},
             "keep_alive": "15m"}
-    if legacy:
-        body["think"] = False
-    return body
 
 
 def model_timing(data):
@@ -83,12 +80,9 @@ def model_timing(data):
 
 async def chat_answer(question, history):
     model = requested_model()
-    # No automatic downloads. Existing installations keep working if the small model is absent.
-    async with httpx.AsyncClient(timeout=75, trust_env=False, follow_redirects=False) as client:
+    # No automatic downloads or fallback to the slow reasoning model.
+    async with httpx.AsyncClient(timeout=32, trust_env=False, follow_redirects=False) as client:
         res = await client.post(URL, json=request_body(model, question, history))
-        if res.status_code == 404 and model == MODEL:
-            model = LEGACY_MODEL
-            res = await client.post(URL, json=request_body(model, question, history))
         res.raise_for_status()
         data = res.json()
         return ChatResult(final_text(data), model, model_timing(data))

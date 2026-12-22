@@ -419,14 +419,9 @@ export function useVoice(
         return;
       } catch (error) {
         if (controller.signal.aborted) return;
-        if (error instanceof NeuralVoiceError && error.started) {
-          setTtsNote(
-            "Kokoro audio interrupted. Text response remains available.",
-          );
-          done();
-          return;
-        }
-        setTtsNote("Kokoro unavailable · trying local browser voice.");
+        setTtsNote(error instanceof NeuralVoiceError && error.started
+          ? "Kokoro interrupted · retrying once from the beginning with a local system voice."
+          : "Kokoro unavailable · trying local browser voice.");
       }
     }
     if (!window.speechSynthesis) {
@@ -442,6 +437,7 @@ export function useVoice(
         voices.find((v) => v.localService && v.lang === u.lang) ||
         voices.find((v) => v.localService && v.lang.startsWith("en"));
       if (!voice) {
+        setTtsNote("No local system voice available. Text response remains available.");
         done();
         return;
       }

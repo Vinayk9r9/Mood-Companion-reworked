@@ -20,6 +20,7 @@ import {
   Camera,
   Sun,
   Moon,
+  Smile,
 } from "lucide-react";
 import {
   defaults,
@@ -50,7 +51,9 @@ import {
 } from "./onlineState.ts";
 import { choiceIndex, choicePrompt } from "./selection.ts";
 import { chatPayload, resolveChatMode, type ChatTurn } from "./chatMode.ts";
+import { FunMode } from "./FunMode.tsx";
 import { quickReply } from "./quickReply.ts";
+import { parseMoodReport, appendMood, activityPicks } from "./moodHistory.ts";
 import "./style.css";
 const pages = [
   "Home",
@@ -63,6 +66,7 @@ const pages = [
   "Saved",
   "Preferences",
   "Privacy",
+  "Fun mode",
 ];
 const icons = [
   House,
@@ -75,6 +79,7 @@ const icons = [
   Bookmark,
   SlidersHorizontal,
   Settings,
+  Smile,
 ];
 function stored<T>(key: string, initial: T) {
   const [v, set] = useState<T>(
@@ -139,7 +144,7 @@ function App() {
     setSelectedChoice(null);
     pendingSave.current = null;
   }
-  function offer(options: Choice[], kind: "music" | "screen") {
+  function offer(options: Choice[], kind: "music" | "screen" | "activity") {
     setChoices(options);
     setSelectedChoice(null);
     return choicePrompt(
@@ -214,15 +219,13 @@ function App() {
   }
   function record(name: string, source: string) {
     if (p.history && name && name !== "Uncertain")
-      journal((old) => [
-        { date: Date.now(), mood: name, source, note: "" },
-        ...old,
-      ]);
+      journal((old) => appendMood(old, name, source));
   }
-  function confirmMood(name: string) {
+  function confirmMood(name: string, source = "Confirmed") {
+    clearChoices();
     setManual(name);
     snapshot({ name: "Uncertain", until: 0 });
-    record(name, "Confirmed");
+    record(name, source);
   }
   // Capture fresh context for a new recommendation request, but keep the
   // browsing snapshot stable while inspecting the resulting picks.
@@ -372,12 +375,6 @@ function App() {
     setChatSource("");
     function respond(s: string) {
       answer(s);
-      if ((chatMode === "local" || chatMode === "auto") && s)
-        conversation.current = [
-          ...conversation.current.slice(-6),
-          { role: "user", content: input.slice(0, 900) },
-          { role: "assistant", content: s.slice(0, 900) },
-        ];
       return s;
     }
     if (/stop listening/.test(q)) {
@@ -400,6 +397,23 @@ function App() {
       clearChoices();
       return respond("Returning to wake-phrase standby.");
     }
+    const reported = parseMoodReport(input, choices.length > 0);
+    if (reported) {
+      const prior = choices[0];
+      const kind = prior?.kind === "music" || (prior?.kind === "offline" && prior.item.kind === "Music")
+        ? "music"
+        : prior?.kind === "screen" || (prior?.kind === "offline" && screen(prior.item))
+          ? "movies"
+          : "activities";
+      confirmMood(reported.mood, "Self-report");
+      // A mood change during selection refreshes that category, rather than
+      // silently choosing a stale item. A report outside selection suggests activities.
+      q = reported.request || "recommend " + kind;
+    }
+    if (/^(?:open |start |show me |show )?(?:fun mode|memes|meme mode|funny memes)[.! ]*$/.test(q.trim())) {
+      nav(10);
+      return respond("Fun mode is open. Pick an original joke and play its sound when ready.");
+    }
     if (/history|journal/.test(q)) {
       nav(6);
       return respond("Here is your journal.");
@@ -411,7 +425,7 @@ function App() {
       clearChoices();
       return respond("Selection cancelled.");
     }
-    if (choices.length) {
+    if (!reported && choices.length) {
       const index = choiceIndex(
         input,
         choices.map((option) => option.title),
@@ -452,8 +466,10 @@ function App() {
         last.current = selected.item;
         lastOnline.current = null;
         lastMusic.current = null;
-        nav(screen(selected.item) ? 2 : 3);
+        nav(selected.item.kind === "Activities" ? 4 : screen(selected.item) ? 2 : 3);
         filter({ ...filters, q: selected.title });
+        if (selected.item.kind === "Activities")
+          return respond("Try " + selected.title + " (" + selected.item.min + " minutes). " + selected.item.desc);
         if (selected.item.kind === "Music")
           pick(selected.title + " " + selected.item.artist);
         return respond(
@@ -462,6 +478,17 @@ function App() {
             ". This is an offline pick; playback availability is not verified.",
         );
       }
+    }
+    if (!reported && choices.length && /^(?:how about|what about)\s/i.test(input.trim()))
+      return respond("That title is not in the current picks. Choose a listed title or ask for new recommendations.");
+    if (!reported && selectedChoice && /^(?:how about|what about|choose|pick|select|watch|play)\s/i.test(input.trim())
+        && choiceIndex(input, [selectedChoice.title]) === 0) {
+      if (selectedChoice.kind === "screen")
+        return respond("You selected " + selectedChoice.title + ". " +
+          (selectedChoice.item.providers.length ? "Watch listings: " + selectedChoice.item.providers.join(", ") + "." : "No verified regional watch listing."));
+      if (selectedChoice.kind === "music")
+        return respond("You selected " + selectedChoice.title + " by " + selectedChoice.item.artist + ". Use its listening link.");
+      return respond("You selected " + selectedChoice.title + ". " + selectedChoice.item.desc);
     }
     if (
       pendingSave.current &&
@@ -552,7 +579,13 @@ function App() {
           (data.source !== "local" && data.source !== "hosted")
         )
           throw Error("Invalid response");
-        if (data.source === "hosted") {
+        if (data.source === "local") {
+          conversation.current = [
+            ...conversation.current.slice(-6),
+            { role: "user", content: input.slice(0, 900) },
+            { role: "assistant", content: data.answer.slice(0, 900) },
+          ];
+        } else {
           hostedConversation.current = [
             ...hostedConversation.current.slice(-6),
             { role: "user", content: input.slice(0, 900) },
@@ -581,7 +614,7 @@ function App() {
     )
       return generalAnswer();
     const wantsRecommendation =
-      /recommend|suggest|find|pick|movie|music|song|film|watch|activit|play |listen/.test(
+      /recommend|suggest|find|pick|movie|music|song|film|watch|activit|things to do|something to do|what (?:can|should) i do|play |listen/.test(
         q,
       );
     if (!wantsRecommendation && /express|how.*feel|current mood/.test(q))
@@ -648,10 +681,10 @@ function App() {
             "No verified listing. Check the provider link."),
       );
     }
-    let pageId = /music|song|play |listen/.test(q)
-      ? 3
-      : /activit|near me|to do|evening/.test(q)
-        ? 4
+    let pageId = /activit|near me|to do|what (?:can|should) i do|evening/.test(q)
+      ? 4
+      : /music|song|play |listen/.test(q)
+        ? 3
         : /movie|watch|show|film|funny|\btv\b|series/.test(q)
           ? 2
           : 0;
@@ -667,10 +700,11 @@ function App() {
           : "",
     };
     clearChoices();
-    const freshMood = captureCurrentMood();
+    const freshMood = reported?.mood || captureCurrentMood();
     const requestTarget = mode === "Change" ? goal : freshMood;
-    const context =
-      mode === "Change" ? "Target mood: " + goal : moodDescription();
+    const context = reported
+      ? "Selected mood: " + freshMood + (mode === "Change" ? ". Target mood: " + goal : "")
+      : mode === "Change" ? "Target mood: " + goal : moodDescription();
     nav(pageId);
     filter(next);
     lastMusic.current = null;
@@ -816,6 +850,12 @@ function App() {
     ).filter(
       (i) => !pageId || (pageId === 2 ? screen(i) : i.kind === pages[pageId]),
     );
+    if (pageId === 4 && available.length) {
+      const options = activityPicks(available, requestTarget, mode).slice(0, 3);
+      last.current = options[0];
+      return respond(context + ". Here are activities you could try. " +
+        offer(options.map(item => ({ kind: "offline", title: item.title, item })), "activity"));
+    }
     if ((pageId === 2 || pageId === 3) && available.length) {
       const options = available.slice(0, 3);
       last.current = options[0];
@@ -1909,6 +1949,7 @@ function App() {
                 <button onClick={() => nav(9)}>Voice settings</button>
               </div>
             )}
+            {page === 10 && <FunMode mood={current.name} beforePlay={voice.stop} />}
             {page === 6 && (
               <Journal
                 entries={entries}
@@ -1916,6 +1957,9 @@ function App() {
                 feedback={fb}
                 enabled={p.history}
                 toggle={() => pref({ history: !p.history })}
+                current={current.name}
+                currentSource={current.source}
+                onLog={() => record(current.name, current.source === "camera" ? "Estimated" : "Confirmed")}
               />
             )}
             {page === 7 && (

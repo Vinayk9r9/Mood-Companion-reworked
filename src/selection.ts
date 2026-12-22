@@ -8,7 +8,7 @@ export function choiceIndex(input: string, titles: string[]): number | null {
       .trim();
   const q = clean(input);
   const stripped = q
-    .replace(/^(?:play|watch|choose|select|open|pick)\s+/, "")
+    .replace(/^(?:how about|what about|let s watch|let s listen to|play|watch|choose|select|open|pick)\s+/, "")
     .replace(/^the\s+/, "")
     .replace(/^(?:number|option)\s+/, "")
     .replace(/\s+(?:one|please)$/, "");
@@ -27,11 +27,11 @@ export function choiceIndex(input: string, titles: string[]): number | null {
   return matches.length === 1 ? matches[0] : null;
 }
 
-export function choicePrompt(titles: string[], kind: "music" | "screen") {
+export function choicePrompt(titles: string[], kind: "music" | "screen" | "activity") {
   return (
     titles.map((title, index) => index + 1 + ". " + title).join(". ") +
     ". Which would you like to " +
-    (kind === "music" ? "listen to" : "watch") +
+    (kind === "music" ? "listen to" : kind === "activity" ? "try" : "watch") +
     "? Say the number or title."
   );
 }
