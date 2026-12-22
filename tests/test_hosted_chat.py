@@ -23,7 +23,8 @@ class HostedChatTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(client.post.call_args.kwargs["headers"]["Authorization"], "Bearer test-token")
         body = client.post.call_args.kwargs["json"]
         self.assertEqual(body["model"], settings["HOSTED_CHAT_MODEL"])
-        self.assertEqual(len(body["messages"]), 10)
+        self.assertEqual(len(body["messages"]), 6)
+        self.assertEqual(body["max_tokens"], 128)
         for key in ("tools", "region", "camera", "microphone", "journal", "token"):
             self.assertNotIn(key, body)
 

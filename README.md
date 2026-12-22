@@ -158,13 +158,13 @@ Choose a recommendation, then say "save this" to store it locally in Saved. "Add
 
 ## Optional local general Q&A (Windows prototype)
 
-Basic app commands are handled by the existing deterministic router even without a language model. The optional Q&A adapter uses a read-only local Ollama instance at 127.0.0.1:11434 and Qwen3 4B (roughly 2.5 GB model download, plus runtime memory). Install Ollama using its [official Windows installer](https://ollama.com/download/windows). Keep Ollama in local-only mode (disable cloud features; see [Ollama local FAQ](https://docs.ollama.com/faq)) and keep the server bound to loopback. In PowerShell, download the model explicitly:
+Basic app commands are handled by the existing deterministic router even without a language model. The optional Q&A adapter uses a read-only local Ollama instance at 127.0.0.1:11434 and compact Qwen2.5 1.5B (roughly 986 MB model download, plus runtime memory). Install Ollama using its [official Windows installer](https://ollama.com/download/windows). Keep Ollama in local-only mode (disable cloud features; see [Ollama local FAQ](https://docs.ollama.com/faq)) and keep the server bound to loopback. In PowerShell, download the model explicitly:
 
 ```powershell
-ollama pull qwen3:4b
+ollama pull qwen2.5:1.5b
 ```
 
-Start the local Ollama service, then start Mood Companion normally. Select **Local AI · Ollama** under General Q&A engine in Privacy. Ask "What is jazz?" or a simple follow-up question. Short session context (up to eight messages) goes only to the loopback model, not to a cloud endpoint; no journal, microphone recordings, camera frames or API keys are passed to Ollama. The model can make mistakes and is not a source for verified movie or music recommendations. It has no tool access: recommendation selection, saving, and opening provider links remain explicit app actions. If Ollama is not installed or unavailable, built-in actions still work. Use Clear Q&A context to remove the context sent with future requests; reload to clear transient voice transcripts.
+Start the local Ollama service, then start Mood Companion normally. Select **Local AI · Ollama** under General Q&A engine in Privacy. Ask "What is jazz?" or a simple follow-up question. Short session context (up to four recent messages, capped at 350 characters each) goes only to the loopback model, not to a cloud endpoint; no journal, microphone recordings, camera frames or API keys are passed to Ollama. The model can make mistakes and is not a source for verified movie or music recommendations. It has no tool access: recommendation selection, saving, and opening provider links remain explicit app actions. If Ollama is not installed or unavailable, built-in actions still work. Use Clear Q&A context to remove the context sent with future requests; reload to clear transient voice transcripts.
 
 ## Hybrid Q&A modes (desktop prototype)
 
@@ -178,6 +178,42 @@ HOSTED_CHAT_MODEL=
 HOSTED_CHAT_TOKEN=
 ```
 
-These must be provided by a configured deployment; blanks are intentional. Hosted sends only the current typed/transcribed general question and up to eight previous hosted Q&A messages. Never include raw microphone recordings, camera frames, journal entries, prior local-only history, API keys or device identifiers. The bearer credential is read only by the server and never returned to the browser. The service must accept JSON messages/model and return choices[0].message.content; no model-generated tool calls are executed. The development server restricts requests to loopback. AI output may be wrong, while recommendation actions remain deterministic and use the existing verified catalogues.
+These must be provided by a configured deployment; blanks are intentional. Hosted sends only the current typed/transcribed general question and up to four previous hosted Q&A messages (350 characters each). Never include raw microphone recordings, camera frames, journal entries, prior local-only history, API keys or device identifiers. The bearer credential is read only by the server and never returned to the browser. The service must accept JSON messages/model and return choices[0].message.content; no model-generated tool calls are executed. The development server restricts requests to loopback. AI output may be wrong, while recommendation actions remain deterministic and use the existing verified catalogues.
 
 If no eligible hosted service is configured or it fails, the built-in app commands remain available. First-run model downloads, hosted deployment/account authentication, Android packaging and production rate limiting/cost controls remain future work. Do not expose this development backend or Ollama directly to the Internet.
+
+## Fast assistant beta and response timing
+
+The default local model is now Qwen2.5 1.5B, a compact instruction model without
+a dedicated deliberation mode. If it is not installed, the adapter tries the
+previous Qwen3 4B model once, only on a model-not-found response. Other failures
+do not trigger another local generation. No downloads or model loading happen
+until a user explicitly chooses local AI and requests an answer. To force the
+previous model, set `LOCAL_CHAT_MODEL=qwen3:4b` in the backend's local .env
+and restart it. Leave the variable unset for the compact default.
+For optional prewarming, run `ollama run qwen2.5:1.5b ""` yourself.
+The model remains loaded for up to 15 minutes after a request; that uses RAM/VRAM.
+
+Short greetings and thanks bypass the model entirely. A smaller history and
+128-token answer cap reduce generation work. The app shows total Q&A request
+time, the actual local model, and model-load time when Ollama provides it.
+Automatic mode gives the local request up to 12 seconds before falling back
+only when hosted sharing is separately authorized AND configured; Local mode
+continues to allow cold starts. Hosted mode skips local inference altogether.
+
+With the server running, benchmark the local engine from
+**D:\Project\Mood-Companion**:
+
+```powershell
+python benchmark_chat.py
+```
+
+Run twice to compare cold/warm behaviour. The printed latency excludes speech
+recognition and text-to-speech; compare the existing transcription latency and
+Kokoro first-audio timing separately. The smaller model trades answer quality
+for size and speed. No measured speedup is claimed until real-device inference
+is tested. Streaming final text is deliberately deferred: the existing
+complete-answer check prevents leaking model deliberation into text or audio.
+Kokoro's smooth/streamed playback choices and all wake, microphone and privacy
+controls are unchanged. Hosted AI still requires an authorized service and
+consent; no provider keys are included.

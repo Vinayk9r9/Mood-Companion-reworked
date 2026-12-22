@@ -50,6 +50,7 @@ import {
 } from "./onlineState.ts";
 import { choiceIndex, choicePrompt } from "./selection.ts";
 import { chatPayload, resolveChatMode, type ChatTurn } from "./chatMode.ts";
+import { quickReply } from "./quickReply.ts";
 import "./style.css";
 const pages = [
   "Home",
@@ -508,6 +509,11 @@ function App() {
       return respond("Saved " + choice.title + ". You can find it in Saved.");
     }
     pendingSave.current = null;
+    const quick = quickReply(input);
+    if (quick) {
+      setChatSource("Built-in reply · no model request");
+      return respond(quick);
+    }
     async function generalAnswer() {
       if (chatMode === "basic")
         return respond(
@@ -553,11 +559,11 @@ function App() {
             { role: "assistant", content: data.answer.slice(0, 900) },
           ];
         }
-        setChatSource(
-          data.source === "hosted"
-            ? "Hosted AI · answer may be inaccurate"
-            : "Local AI · answer may be inaccurate",
-        );
+        const engine = data.source === "hosted" ? "Hosted AI" : "Local AI";
+        const model = data.source === "local" && typeof data.model === "string" ? " · " + data.model : "";
+        const elapsed = typeof data.elapsed_ms === "number" ? " · " + (data.elapsed_ms / 1000).toFixed(2) + " s" : "";
+        const load = typeof data.timing?.load_ms === "number" ? " (model load " + (data.timing.load_ms / 1000).toFixed(2) + " s)" : "";
+        setChatSource(engine + model + elapsed + load + " · answer may be inaccurate");
         return respond(data.answer);
       } catch {
         if (signal.aborted) return "";
@@ -938,11 +944,11 @@ function App() {
           }}
         >
           <option value="basic">Basic · no AI model required</option>
-          <option value="local">Local AI · Ollama</option>
+          <option value="local">Local AI · compact Ollama model</option>
           <option value="hosted">
             Hosted AI · no local language model required
           </option>
-          <option value="auto">Automatic · local first</option>
+          <option value="auto">Automatic · local first, faster fallback</option>
         </select>
       </label>
       {(chatMode === "hosted" || chatMode === "auto") && (

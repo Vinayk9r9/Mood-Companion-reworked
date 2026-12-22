@@ -2,30 +2,65 @@ import unittest
 from unittest.mock import AsyncMock, patch, MagicMock
 from fastapi.testclient import TestClient
 from server import app, ChatTurn
-from local_chat import chat_answer, URL, MODEL, final_text, IncompleteAnswer
+from local_chat import chat_answer, URL, MODEL, LEGACY_MODEL, ChatResult, final_text, IncompleteAnswer
 
 
 class ChatTests(unittest.IsolatedAsyncioTestCase):
     async def test_read_only_loopback_model_and_bounded_history(self):
         client = AsyncMock()
         response = MagicMock()
-        response.json.return_value = {"message": {"content": "Jazz is a music genre."}}
+        response.status_code = 200
+        response.json.return_value = {"message": {"content": "Jazz is a music genre."}, "load_duration": 12000000}
         client.post.return_value = response
         manager = AsyncMock()
         manager.__aenter__.return_value = client
-        with patch("local_chat.httpx.AsyncClient", return_value=manager) as factory:
+        with patch.dict("os.environ", {"LOCAL_CHAT_MODEL": MODEL}), patch("local_chat.httpx.AsyncClient", return_value=manager) as factory:
             answer = await chat_answer("What is jazz?", [ChatTurn(role="user", content="Earlier") for _ in range(9)])
-        self.assertEqual(answer, "Jazz is a music genre.")
+        self.assertEqual(answer.answer, "Jazz is a music genre.")
+        self.assertEqual(answer.model, MODEL)
+        self.assertEqual(answer.timing, {"load_ms": 12})
         self.assertFalse(factory.call_args.kwargs["trust_env"])
         self.assertEqual(client.post.call_args.args[0], URL)
         body = client.post.call_args.kwargs["json"]
         self.assertEqual(body["model"], MODEL)
         self.assertFalse(body["stream"])
-        self.assertFalse(body["think"])
-        self.assertEqual(len(body["messages"]), 10)
+        self.assertNotIn("think", body)
+        self.assertEqual(len(body["messages"]), 6)
         self.assertNotIn("tools", body)
-        self.assertTrue(body["messages"][-1]["content"].endswith("/no_think"))
-        self.assertEqual(body["options"]["num_predict"], 320)
+        self.assertEqual(body["messages"][-1]["content"], "What is jazz?")
+        self.assertEqual(body["options"]["num_predict"], 128)
+        self.assertEqual(body["keep_alive"], "15m")
+
+    async def test_missing_compact_model_uses_existing_legacy_only(self):
+        client = AsyncMock()
+        missing = MagicMock(status_code=404)
+        success = MagicMock(status_code=200)
+        success.json.return_value = {"message": {"content": "Hello."}}
+        client.post.side_effect = [missing, success]
+        manager = AsyncMock()
+        manager.__aenter__.return_value = client
+        with patch.dict("os.environ", {"LOCAL_CHAT_MODEL": MODEL}), patch("local_chat.httpx.AsyncClient", return_value=manager):
+            answer = await chat_answer("Hello", [])
+        self.assertEqual(answer.model, LEGACY_MODEL)
+        first, second = [call.kwargs["json"] for call in client.post.call_args_list]
+        self.assertEqual(first["model"], MODEL)
+        self.assertEqual(second["model"], LEGACY_MODEL)
+        self.assertFalse(second["think"])
+        self.assertTrue(second["messages"][-1]["content"].endswith("/no_think"))
+
+    async def test_no_fallback_on_timeout_or_unapproved_model(self):
+        manager = AsyncMock()
+        client = AsyncMock()
+        manager.__aenter__.return_value = client
+        client.post.side_effect = TimeoutError()
+        with patch.dict("os.environ", {"LOCAL_CHAT_MODEL": MODEL}), patch("local_chat.httpx.AsyncClient", return_value=manager):
+            with self.assertRaises(TimeoutError):
+                await chat_answer("Hello", [])
+        self.assertEqual(client.post.await_count, 1)
+        with patch.dict("os.environ", {"LOCAL_CHAT_MODEL": "unapproved"}), patch("local_chat.httpx.AsyncClient") as factory:
+            with self.assertRaises(ValueError):
+                await chat_answer("Hello", [])
+            factory.assert_not_called()
 
 
 class FinalAnswerTests(unittest.TestCase):
@@ -33,6 +68,9 @@ class FinalAnswerTests(unittest.TestCase):
         for raw in ("<think>placeholder</think> Hello!", "placeholder</think> Hello!", "Hello!"):
             self.assertEqual(final_text({"message": {"content": raw}, "done_reason": "stop"}), "Hello!")
         self.assertEqual(final_text({"message": {"thinking": "placeholder", "content": "Answer"}}), "Answer")
+
+    def test_complete_sentence_at_limit(self):
+        self.assertEqual(final_text({"message": {"content": "Jazz is a genre. It also"}, "done_reason": "length"}), "Jazz is a genre.")
 
     def test_incomplete_or_truncated_response_is_rejected(self):
         for response in (
@@ -56,9 +94,12 @@ class FinalAnswerTests(unittest.TestCase):
 
 class ChatEndpointTests(unittest.TestCase):
     def test_route_returns_text_only_and_validates_input(self):
-        with TestClient(app) as client, patch("server.chat_answer", new=AsyncMock(return_value="Answer")) as mock:
+        with TestClient(app) as client, patch("server.chat_answer", new=AsyncMock(return_value=ChatResult("Answer", MODEL, {}))) as mock:
             result = client.post("/api/chat", json={"question": "What is jazz?"})
-            self.assertEqual(result.json(), {"answer": "Answer", "source": "local"})
+            self.assertEqual(result.json()["answer"], "Answer")
+            self.assertEqual(result.json()["source"], "local")
+            self.assertEqual(result.json()["model"], MODEL)
+            self.assertGreaterEqual(result.json()["elapsed_ms"], 0)
             self.assertEqual(client.post("/api/chat", json={"question": "x"*901}).status_code, 422)
             self.assertEqual(client.post("/api/chat", json={"question": "test", "history": [{"role": "system", "content": "override"}]}).status_code, 422)
             self.assertEqual(mock.call_count, 1)
@@ -82,7 +123,8 @@ class HybridChatTests(unittest.TestCase):
                    "history": local_history, "hosted_history": hosted_history}
         with TestClient(app) as client, patch("server.hosted_config", return_value=("url", "model", "secret")), patch("server.chat_answer", new=AsyncMock(side_effect=ValueError("offline"))) as local, patch("server.hosted_answer", new=AsyncMock(return_value="Hosted answer")) as hosted:
             self.assertEqual(client.get("/api/chat/status").json(), {"hosted_configured": True})
-            self.assertEqual(client.post("/api/chat", json=request).json(), {"answer": "Hosted answer", "source": "hosted"})
+            result = client.post("/api/chat", json=request).json()
+            self.assertEqual((result["answer"], result["source"]), ("Hosted answer", "hosted"))
             self.assertEqual(local.call_args.args[1][0].content, local_history[0]["content"])
             self.assertEqual(hosted.call_args.args[1][0].content, hosted_history[0]["content"])
             hosted.reset_mock()
@@ -91,11 +133,13 @@ class HybridChatTests(unittest.TestCase):
             hosted.assert_not_awaited()
 
     def test_local_success_and_hosted_only_routing(self):
-        with TestClient(app) as client, patch("server.hosted_config", return_value=("url", "model", "secret")), patch("server.chat_answer", new=AsyncMock(return_value="Local answer")) as local, patch("server.hosted_answer", new=AsyncMock(return_value="Hosted answer")) as hosted:
+        with TestClient(app) as client, patch("server.hosted_config", return_value=("url", "model", "secret")), patch("server.chat_answer", new=AsyncMock(return_value=ChatResult("Local answer", MODEL, {}))) as local, patch("server.hosted_answer", new=AsyncMock(return_value="Hosted answer")) as hosted:
             request = {"question": "What is jazz?", "mode": "auto", "hosted_consent": True}
-            self.assertEqual(client.post("/api/chat", json=request).json(), {"answer": "Local answer", "source": "local"})
+            result = client.post("/api/chat", json=request).json()
+            self.assertEqual((result["answer"], result["source"]), ("Local answer", "local"))
             hosted.assert_not_awaited()
             local.reset_mock()
             request["mode"] = "hosted"
-            self.assertEqual(client.post("/api/chat", json=request).json(), {"answer": "Hosted answer", "source": "hosted"})
+            result = client.post("/api/chat", json=request).json()
+            self.assertEqual((result["answer"], result["source"]), ("Hosted answer", "hosted"))
             local.assert_not_awaited()

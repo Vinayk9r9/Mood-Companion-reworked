@@ -39,10 +39,10 @@ async def hosted_answer(question, history):
         raise ValueError("Hosted Q&A not configured")
     url, model, token = config
     messages = [{"role": "system", "content": SYSTEM}]
-    messages.extend({"role": turn.role, "content": turn.content} for turn in history[-8:])
+    messages.extend({"role": turn.role, "content": turn.content[:350]} for turn in history[-4:])
     messages.append({"role": "user", "content": question})
     body = {"model": model, "messages": messages, "stream": False,
-            "max_tokens": 180, "temperature": 0.3}
+            "max_tokens": 128, "temperature": 0.3}
     # Only server configuration controls the destination. No redirects or
     # system proxy, tools, user identifiers, journal, raw camera or mic data.
     async with httpx.AsyncClient(timeout=25, trust_env=False, follow_redirects=False) as client:

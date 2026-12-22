@@ -261,14 +261,17 @@ async def chat_status():
 
 @app.post("/api/chat")
 async def local_chat(body: ChatRequest):
+    started = time.perf_counter()
     if body.mode == "basic":
         raise HTTPException(400, "General Q&A is disabled in basic mode.")
     if body.mode in ("local", "auto"):
         can_fallback = body.mode == "auto" and body.hosted_consent and hosted_config() is not None
         try:
             answer = await asyncio.wait_for(chat_answer(body.question, body.history),
-                                           25 if can_fallback else 78)
-            return {"answer": answer, "source": "local"}
+                                           12 if can_fallback else 78)
+            return {"answer": answer.answer, "source": "local", "model": answer.model,
+                    "elapsed_ms": round((time.perf_counter() - started) * 1000),
+                    "timing": answer.timing}
         except (httpx.HTTPError, ValueError, TimeoutError) as exc:
             if not can_fallback:
                 if isinstance(exc, (TimeoutError, httpx.TimeoutException)):
@@ -276,7 +279,7 @@ async def local_chat(body: ChatRequest):
                 elif isinstance(exc, IncompleteAnswer):
                     detail = "Local model did not finish a usable answer. Try a shorter question."
                 elif isinstance(exc, httpx.HTTPStatusError) and exc.response.status_code == 404:
-                    detail = "The local qwen3:4b model was not found. Check ollama list."
+                    detail = "No supported local model found. Check ollama list or install qwen2.5:1.5b."
                 else:
                     detail = "Local Q&A model unavailable. Check Ollama setup."
                 raise HTTPException(503, detail) from exc
@@ -287,7 +290,8 @@ async def local_chat(body: ChatRequest):
     try:
         # Local app and Q&A history is intentionally never used in a hosted request.
         answer = await asyncio.wait_for(hosted_answer(body.question, body.hosted_history), 30)
-        return {"answer": answer, "source": "hosted"}
+        return {"answer": answer, "source": "hosted",
+                "elapsed_ms": round((time.perf_counter() - started) * 1000)}
     except (httpx.HTTPError, ValueError, TimeoutError):
         raise HTTPException(503, "Hosted Q&A unavailable. Basic commands still work.")
 
