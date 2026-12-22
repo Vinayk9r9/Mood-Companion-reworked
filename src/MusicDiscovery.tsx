@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import {
   catalogueMode,
   discoveryKey,
+  nextDiscoveryPage,
   type DiscoveryState,
 } from "./onlineState.ts";
 import { RecommendationSkeleton } from "./TMDB.tsx";
@@ -49,6 +50,7 @@ export function useMusicDiscovery({
   const [state, setState] = useState<DiscoveryState>("idle");
   const controller = useRef<AbortController | null>(null);
   const key = useRef("");
+  const pages = useRef(new Map<string, number>());
   useEffect(() => {
     controller.current?.abort();
     controller.current = null;
@@ -83,6 +85,7 @@ export function useMusicDiscovery({
         mode,
         style,
         minutes: String(limit),
+        page: String(nextDiscoveryPage(pages.current, JSON.stringify([key.current, style]))),
       });
       const response = await fetch("/api/discover/music?" + params, {
         signal: AbortSignal.any([cancellation, AbortSignal.timeout(45000)]),

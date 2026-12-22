@@ -71,6 +71,15 @@ class MusicTests(unittest.IsolatedAsyncioTestCase):
         result = await discover_music(fetch, "", "Neutral", "Change", "IN", "Jazz", 0)
         self.assertEqual(result["items"], [])
 
+    async def test_new_page_uses_musicbrainz_offset_and_rotates_apple_matches(self):
+        async def fetch(url, params, headers=None):
+            if url == MUSICBRAINZ:
+                self.assertEqual(params["offset"], 20)
+                return {"recordings": []}
+            return {"results": [catalogue(f"Piano Track {i}") for i in range(15)]}
+        result = await discover_music(fetch, "", "Sad", "Match", "IN", "", 0, page=2)
+        self.assertEqual([x["title"] for x in result["items"]], [f"Piano Track {i}" for i in range(5,10)])
+
     def test_filters(self):
         track = {"title": "Quiet Piano", "artist": "Example Artist"}
         self.assertIsNone(apple_match(track, [catalogue()], 1))
@@ -131,4 +140,7 @@ class MusicEndpointTests(unittest.TestCase):
             self.assertEqual(client.get("/api/discover/music?style=bad").status_code, 422)
             response = client.get("/api/discover/music?region=IN&mood=Sad&style=Piano&minutes=3")
             self.assertEqual(response.status_code, 200)
-            self.assertEqual(f.call_args.args[1:], ("", "Sad", "Match", "IN", "Piano", 3))
+            self.assertEqual(f.call_args.args[1:], ("", "Sad", "Match", "IN", "Piano", 3, 1))
+            self.assertEqual(client.get("/api/discover/music?page=6").status_code, 422)
+            self.assertEqual(client.get("/api/discover/music?page=3").status_code, 200)
+            self.assertEqual(f.call_args.args[-1], 3)

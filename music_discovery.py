@@ -98,12 +98,12 @@ def video_matches(track, item, region):
             and not re.search(r"\b(explicit|uncensored)\b|18\+", sn.get("title", ""), re.I))
 
 
-async def discover_music(fetch, youtube_key, mood, mode, region, style, minutes):
+async def discover_music(fetch, youtube_key, mood, mode, region, style, minutes, page=1):
     tag = STYLES.get(style) or (TAGS.get(mood) if mode != "Surprise" else None) or "instrumental"
     reasons = []
     try:
         result = await fetch(MUSICBRAINZ, {"query": f'tag:"{tag}" AND status:official',
-                            "limit": 20, "fmt": "json"}, MB_HEADERS)
+                            "limit": 20, "offset": (page - 1) * 20, "fmt": "json"}, MB_HEADERS)
         if "error" in result:
             raise ValueError("MusicBrainz returned an error")
     except Exception:
@@ -154,8 +154,9 @@ async def discover_music(fetch, youtube_key, mood, mode, region, style, minutes)
                 if item:
                     seen.add(identity)
                     items.append(item)
-                if len(items) >= 5:
-                    break
+            if items:
+                offset = ((page - 1) * 5) % len(items)
+                items = (items[offset:] + items[:offset])[:5]
             if items:
                 reasons.append("Showing Apple catalogue search because no matching MusicBrainz tracks were verified.")
         except Exception:

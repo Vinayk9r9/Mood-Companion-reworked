@@ -405,6 +405,7 @@ export const defaults = {
   city: "",
   light: false,
   history: false,
+  foodSuggestions: false,
   online: false,
   wake: false,
   wakePhrase: "Hey Mood Companion",
@@ -460,7 +461,7 @@ export function rank(
       .filter(Boolean);
   const match = (s: string, t: string) =>
     s.toLowerCase().includes(t.toLowerCase());
-  return items
+  const ranked = items
     .flatMap((i, index) => {
       let m = meta[i.id] || {},
         v = feedback[i.id] || {},
@@ -508,8 +509,8 @@ export function rank(
       score += (v.vote || 0) * 5;
       if (mode === "Surprise" && !v.vote) add(3, "Explore something new");
       score +=
-        (Math.sin((index + 1) * 73 + seed * 31) + 1) *
-        (mode === "Surprise" ? 5 : seed ? 2 : 0.2);
+        (Math.sin((index + 1) * 73) + 1) *
+        (mode === "Surprise" ? 5 : 0.2);
       return [
         {
           ...i,
@@ -519,4 +520,20 @@ export function rank(
       ];
     })
     .sort((a, b) => b.score - a.score);
+  if (!seed) return ranked;
+  // Rotate within category and mood-fit groups rather than changing filters.
+  // Keep the existing preference/feedback ranking inside each group.
+  const groups = new Map<string, typeof ranked>();
+  const key = (i: Item) => i.kind + ":" +
+    (mode !== "Surprise" && mood !== "Uncertain" && i.mood.split(" ").includes(mood));
+  for (const i of ranked) {
+    const k = key(i);
+    if (!groups.has(k)) groups.set(k, []);
+    groups.get(k)!.push(i);
+  }
+  for (const [k, group] of groups) {
+    const offset = (seed * Math.min(3, Math.max(1, group.length - 1))) % group.length;
+    groups.set(k, [...group.slice(offset), ...group.slice(0, offset)]);
+  }
+  return ranked.map(i => groups.get(key(i))!.shift()!);
 }

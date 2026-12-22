@@ -599,3 +599,11 @@ form textarea {
 .soundboard-grid {display: grid; grid-template-columns: repeat(auto-fit,minmax(128px,1fr)); gap: 10px;}
 .soundboard-grid button {min-height: 54px; text-align: left; font-weight: 650;}
 .soundboard-grid button[aria-pressed="true"] {outline: 2px solid var(--accent);}
+
+.fun-animation { display: block; margin: 10px auto; width: min(100%, 320px); }
+.fun-animation img { display: block; width: 100%; height: auto; border-radius: 16px; }
+.meal-trigger { margin: 0 0 12px auto; }
+.meal-popup { position: fixed; z-index: 40; right: 18px; bottom: 20px; width: min(360px, calc(100vw - 36px)); background: var(--surface); border: 1px solid var(--line); box-shadow: 0 12px 40px #0005; }
+.meal-popup h3 { flex: 1; margin: 0; }
+.meal-popup a { text-decoration: underline; }
+@media (max-width: 650px) { .meal-popup { bottom: 86px; } }

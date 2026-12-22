@@ -39,6 +39,15 @@ class TMDBTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([x["kind"] for x in result["items"]], ["movie", "tv"])
         self.assertEqual(result["items"][1]["runtime"], 25)
 
+    async def test_refresh_uses_later_provider_page(self):
+        async def fetch(url, params, headers):
+            if "/discover/" in url:
+                self.assertEqual(params["page"], 3)
+                return {"results": [{"id": 60, "adult": False}]}
+            return detail(60)
+        result = await discover(fetch, "test", "Sad", "Match", "IN", "movie", "", 0, page=3)
+        self.assertEqual([item["id"] for item in result["items"]], [60])
+
     async def test_unsupported_region_returns_no_titles(self):
         mock = AsyncMock()
         result = await discover(mock, "test", "Happy", "Match", "XX", "all", "", 0)

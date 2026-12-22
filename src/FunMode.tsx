@@ -9,6 +9,7 @@ export function FunMode({ mood, beforePlay }: { mood: string; beforePlay: () => 
   const timer = useRef<number | undefined>(undefined);
   const cards = funCards(snapshot);
   const card = cards[index % cards.length];
+  const soundAnimation = soundboard.find(s => s.id === playing)?.gif;
   function stop() {
     window.clearTimeout(timer.current);
     const ctx = context.current;
@@ -56,7 +57,10 @@ export function FunMode({ mood, beforePlay }: { mood: string; beforePlay: () => 
     <p>{snapshot === "Uncertain" ? "General humour" : "Humour ideas for your " + snapshot.toLowerCase() + " mood"} · original offline cards</p>
     <article className="fun-card">
       <p>{card.setup}</p>
-      <div className="fun-face" aria-hidden="true">{card.emoji}</div>
+      <picture className="fun-animation">
+        <source media="(prefers-reduced-motion: reduce)" srcSet={`/fun-gifs/${card.id}.png`} />
+        <img src={`/fun-gifs/${card.id}.gif`} alt={card.emoji + " original cartoon"} width={240} height={152} />
+      </picture>
       <h3>{card.punchline}</h3>
     </article>
     <div className="row">
@@ -66,6 +70,10 @@ export function FunMode({ mood, beforePlay }: { mood: string; beforePlay: () => 
     </div>
     <section className="stack" aria-label="Soundboard">
       <div className="row"><h3>Soundboard</h3><button disabled={!playing} onClick={stop}>Stop all sounds</button></div>
+      {soundAnimation && <picture className="fun-animation">
+        <source media="(prefers-reduced-motion: reduce)" srcSet={`/fun-gifs/${soundAnimation}.png`} />
+        <img src={`/fun-gifs/${soundAnimation}.gif`} alt="Original soundboard cartoon" width={240} height={152}/>
+      </picture>}
       <div className="soundboard-grid">
         {soundboard.map(sound => <button key={sound.id}
           className={playing === sound.id ? "active" : ""}

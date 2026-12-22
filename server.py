@@ -174,9 +174,10 @@ async def music_discovery(
     mode: Literal["Match", "Change", "Surprise"] = "Match",
     style: Literal["", "Ambient", "Classical", "Jazz", "Piano", "Instrumental", "Soundtrack"] = "",
     minutes: int = Query(0, ge=0, le=999),
+    page: int = Query(1, ge=1, le=5),
 ):
     try:
-        return await discover_music(music_fetch, os.getenv("YOUTUBE_API_KEY", ""), mood, mode, region, style, minutes)
+        return await discover_music(music_fetch, os.getenv("YOUTUBE_API_KEY", ""), mood, mode, region, style, minutes, page)
     except ValueError as exc:
         raise HTTPException(503, str(exc))
 

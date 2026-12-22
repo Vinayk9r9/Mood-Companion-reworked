@@ -47,10 +47,12 @@ import { TMDBPanel, discoverScreen, type ScreenPick } from "./TMDB.tsx";
 import {
   catalogueMode,
   discoveryKey,
+  nextDiscoveryPage,
   type DiscoveryState,
 } from "./onlineState.ts";
 import { choiceIndex, choicePrompt } from "./selection.ts";
 import { chatPayload, resolveChatMode, type ChatTurn } from "./chatMode.ts";
+import { FoodSuggestions } from "./FoodSuggestions.tsx";
 import { FunMode } from "./FunMode.tsx";
 import { quickReply } from "./quickReply.ts";
 import { parseMoodReport, appendMood, activityPicks } from "./moodHistory.ts";
@@ -161,6 +163,7 @@ function App() {
   const [onlineState, setOnlineState] = useState<DiscoveryState>("idle");
   const [reconnect, setReconnect] = useState(0);
   const lastDiscoveryKey = useRef("");
+  const screenPages = useRef(new Map<string, number>());
   const onlineBusy = catalogueMode(p.online, onlineState) === "loading";
   const showScreenFallback = catalogueMode(p.online, onlineState) === "offline";
   useEffect(() => {
@@ -330,8 +333,9 @@ function App() {
     setOnlineNote("Discovering titles from TMDB…");
     try {
       if (navigator.onLine === false) throw Error("No internet connection.");
+      const resultPage = nextDiscoveryPage(screenPages.current, JSON.stringify([lastDiscoveryKey.current, kind, genre]));
       const result = await discoverScreen(
-        { kind, genre, mood: requestedMood, mode, region: p.region, minutes },
+        { kind, genre, mood: requestedMood, mode, region: p.region, minutes, page: resultPage },
         requestSignal,
       );
       if (requestSignal.aborted) return null;
@@ -424,6 +428,15 @@ function App() {
     ) {
       clearChoices();
       return respond("Selection cancelled.");
+    }
+    if (!reported && /^(?:please )?(?:more|another|different|new|try again|show me more|give me more|refresh)(?: (?:picks|recommendations|options|suggestions|ones|one))?(?: please)?[.!? ]*$/.test(q.trim())) {
+      const previous = choices[0] || selectedChoice;
+      const kind = previous?.kind === "music" || (previous?.kind === "offline" && previous.item.kind === "Music")
+        ? "music" : previous?.kind === "screen" || (previous?.kind === "offline" && screen(previous.item))
+          ? "movies" : previous?.kind === "offline" && previous.item.kind === "Activities"
+            ? "activities" : page === 2 ? "movies" : page === 3 ? "music" : page === 4 ? "activities" : "";
+      if (!kind) return respond("Would you like new movie, music, or activity picks?");
+      q = "recommend " + kind;
     }
     if (!reported && choices.length) {
       const index = choiceIndex(
@@ -700,6 +713,8 @@ function App() {
           : "",
     };
     clearChoices();
+    const requestSeed = seed + 1;
+    shuffle(requestSeed);
     const freshMood = reported?.mood || captureCurrentMood();
     const requestTarget = mode === "Change" ? goal : freshMood;
     const context = reported
@@ -737,7 +752,7 @@ function App() {
               meta,
               requestTarget,
               mode,
-              seed,
+              requestSeed,
               date.getHours(),
             )
               .filter((i) => i.kind === "Music")
@@ -801,7 +816,7 @@ function App() {
               meta,
               requestTarget,
               mode,
-              seed,
+              requestSeed,
               date.getHours(),
             )
               .filter(screen)
@@ -845,7 +860,7 @@ function App() {
       meta,
       requestTarget,
       mode,
-      seed,
+      requestSeed,
       date.getHours(),
     ).filter(
       (i) => !pageId || (pageId === 2 ? screen(i) : i.kind === pages[pageId]),
@@ -958,6 +973,8 @@ function App() {
     <div className="panel stack">
       {toggle("history", "Save mood snapshots and notes on this browser")}
       {toggle("online", "Online listings and artwork")}
+      {toggle("foodSuggestions", "Optional meal idea popups")}
+      <p>Meal ideas are based on time of day and selected or estimated mood for variety, not medical advice. Links open delivery websites only; no mood or location is sent to them.</p>
       <p>
         Online discovery sends genre queries and your selected region to TMDB,
         not camera or microphone data. Searches share the entered city with
@@ -1451,7 +1468,7 @@ function App() {
         }}
       >
         <RefreshCw />
-        Refresh
+        Refresh · New picks
       </button>
     </div>
   );
@@ -1582,6 +1599,7 @@ function App() {
             </nav>
           </aside>
           <main>
+            <FoodSuggestions enabled={p.foodSuggestions} mood={current.name} source={current.source} region={p.region} online={p.online} now={now} />
             <header>
               <small>
                 {p.online
@@ -2035,6 +2053,7 @@ function App() {
                         "journal",
                         "onlineSaved",
                       ].forEach((k) => localStorage.removeItem("mc." + k));
+                      sessionStorage.removeItem("mc.foodPopupAt");
                       location.reload();
                     }
                   }}

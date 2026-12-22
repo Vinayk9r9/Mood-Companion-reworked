@@ -16,12 +16,12 @@ export function funCards(mood: string): FunCard[] {
 }
 
 export const soundboard = [
-  {id:"ta-da",label:"Ta-da!",notes:[440,554,659,880]},
-  {id:"boop",label:"Boop",notes:[660]},
-  {id:"plot-twist",label:"Plot twist",notes:[330,440,330,660]},
-  {id:"oops",label:"Oops!",notes:[660,440,220]},
-  {id:"loading",label:"Loading…",notes:[440,440,440]},
-  {id:"victory",label:"Victory",notes:[523,659,784,1046]},
-  {id:"question",label:"Wait, what?",notes:[440,550,740]},
-  {id:"dramatic",label:"Dramatic moment",notes:[220,220,330,220]},
+  {id:"ta-da",gif:"snack",label:"Ta-da!",notes:[440,554,659,880]},
+  {id:"boop",gif:"plant",label:"Boop",notes:[660]},
+  {id:"plot-twist",gif:"socks",label:"Plot twist",notes:[330,440,330,660]},
+  {id:"oops",gif:"pencil",label:"Oops!",notes:[660,440,220]},
+  {id:"loading",gif:"loading",label:"Loading…",notes:[440,440,440]},
+  {id:"victory",gif:"tabs",label:"Victory",notes:[523,659,784,1046]},
+  {id:"question",gif:"toast",label:"Wait, what?",notes:[440,550,740]},
+  {id:"dramatic",gif:"clock",label:"Dramatic moment",notes:[220,220,330,220]},
 ] as const;

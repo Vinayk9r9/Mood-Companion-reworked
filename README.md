@@ -249,3 +249,28 @@ Online reviewed, appropriately licensed clip integration is a separate feature.
 If Kokoro fails mid-playback, the response can restart once using an installed
 offline system voice; if no local voice is available, text remains visible.
 Real-device speech quality and compact inference latency still require testing.
+
+## More varied picks, animated Fun mode and meal ideas
+
+Refresh / New picks and repeated recommendation requests advance through up to
+five online provider pages for each distinct filter combination during a
+session. MusicBrainz uses offsets; Apple fallback rotates verified tracks.
+Offline suggestions rotate within the same category and mood-fit groups.
+Navigation still reuses loaded results. Ask “more picks” after an assistant
+recommendation to request another set. Results can still overlap when the
+provider catalogue is small, and existing age/region checks remain enforced.
+
+Fun mode includes eight original small looping GIFs and static alternatives
+for reduced-motion settings. Soundboard buttons also show a matching cartoon
+while playing; audio remains user-initiated. Assets work offline (roughly 156
+KB on disk, no additional runtime model). Regenerate with Pillow using
+`python tools/generate_fun_gifs.py`.
+
+In Settings, enable Optional meal idea popups. When a selected mood or a
+tentative camera estimate exists, an in-app popup offers an ordinary meal idea
+based on the time of day and mood for variety. Automatic prompts are limited
+to once every three hours in the browser tab; dismiss or turn off at any time.
+You can also request a meal idea manually. With online listings enabled, the
+popup offers generic delivery websites for supported country codes. These links
+do not check food availability, pass mood/location, or place orders. All food
+ideas are optional, not mood treatments or dietary recommendations.
