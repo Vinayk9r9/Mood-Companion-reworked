@@ -20,9 +20,9 @@ with sync_playwright() as pw:
                 ws.send(json.dumps({"dictation": "Find a relaxing movie for tonight."}))
             elif message == "cue-done":
                 ws.send(json.dumps({"state": "Awake · say your command"}))
-            elif message != "resume" and json.loads(message).get("mode") == "dictation":
+            elif message not in ("resume", "resume-followup") and json.loads(message).get("mode") == "dictation":
                 ws.send(json.dumps({"state": "Dictating · microphone on", "recording": True}))
-            elif message == "resume":
+            elif message in ("resume", "resume-followup"):
                 ws.send(json.dumps({"state": "Standby · waiting for wake phrase"}))
             else:
                 ws.send(json.dumps({"state": "Standby · waiting for wake phrase"}))
@@ -38,14 +38,18 @@ with sync_playwright() as pw:
     assert not messages
     page.get_by_role("button", name="Start local listening").click()
     page.get_by_text("Standby · waiting for wake phrase", exact=True).wait_for()
-    assert json.loads(messages[0]) == {"enable": True, "phrase": "Hello Blue Sky", "sensitivity": "balanced", "alias": "", "engine": "whisper", "wakeChime": True, "test": False}
+    assert json.loads(messages[0]) == {"enable": True, "phrase": "Hello Blue Sky", "sensitivity": "balanced", "alias": "", "engine": "whisper", "wakeChime": True, "followup": False, "test": False}
     sockets[0].send(json.dumps({"state": "Wake recognized · microphone paused for chime", "cue": "wake"}))
     page.get_by_text("Awake · say your command", exact=True).wait_for()
     assert messages[-1] == "cue-done"
     sockets[0].send(json.dumps({"command": "recommend a movie"}))
     page.get_by_role("heading", name="Movies & TV").wait_for()
     page.get_by_role("button", name="Stop voice · Standby · waiting for wake phrase").wait_for()
-    assert messages[-1] == "resume"
+    for _ in range(40):
+        if messages[-1] == "resume":
+            break
+        page.wait_for_timeout(50)
+    assert messages[-1] == "resume", messages
     page.get_by_role("button", name="Stop voice · Standby · waiting for wake phrase").click()
     page.get_by_role("button", name="Assistant", exact=True).click()
     page.get_by_role("button", name="Start local listening").wait_for()
@@ -55,7 +59,7 @@ with sync_playwright() as pw:
     assert len(sockets) == 1
     page.get_by_role("button", name="Dictate message (offline)").click()
     page.get_by_role("button", name="Finish dictation").click()
-    page.get_by_label("Message").wait_for()
+    page.get_by_text("Dictation ready · review and send", exact=True).wait_for()
     assert page.get_by_label("Message").input_value() == "Find a relaxing movie for tonight."
     assert page.get_by_role("heading", name="Assistant").count() == 1
     assert len(sockets) == 2

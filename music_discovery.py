@@ -9,8 +9,17 @@ MUSICBRAINZ = "https://musicbrainz.org/ws/2/recording"
 MB_HEADERS = {"User-Agent": "MoodCompanion/1.0 (https://github.com/Vinayk9r9/Mood-Companion-reworked)"}
 APPLE = "https://itunes.apple.com/search"
 YOUTUBE = "https://www.googleapis.com/youtube/v3/"
-TAGS = {"Happy": "jazz", "Sad": "piano", "Angry": "ambient", "Fearful": "classical",
-        "Disgusted": "acoustic", "Surprised": "soundtrack", "Neutral": "instrumental"}
+# Small, deterministic sets for variety. A named style always wins.
+TAGS = {
+    "Happy": ("jazz", "funk", "pop"),
+    "Sad": ("piano", "acoustic", "soundtrack"),
+    "Angry": ("ambient", "instrumental", "piano"),
+    "Fearful": ("classical", "piano", "ambient"),
+    "Disgusted": ("acoustic", "jazz", "instrumental"),
+    "Surprised": ("soundtrack", "electronic", "funk"),
+    "Neutral": ("instrumental", "jazz", "classical"),
+    "Uncertain": ("instrumental", "acoustic", "soundtrack"),
+}
 STYLES = {"Ambient": "ambient", "Classical": "classical", "Jazz": "jazz", "Piano": "piano", "Instrumental": "instrumental", "Soundtrack": "soundtrack"}
 
 
@@ -99,7 +108,8 @@ def video_matches(track, item, region):
 
 
 async def discover_music(fetch, youtube_key, mood, mode, region, style, minutes, page=1):
-    tag = STYLES.get(style) or (TAGS.get(mood) if mode != "Surprise" else None) or "instrumental"
+    choices = TAGS.get(mood, TAGS["Uncertain"]) if mode != "Surprise" else TAGS["Uncertain"]
+    tag = STYLES.get(style) or choices[(page - 1) % len(choices)]
     reasons = []
     try:
         result = await fetch(MUSICBRAINZ, {"query": f'tag:"{tag}" AND status:official',
@@ -155,7 +165,7 @@ async def discover_music(fetch, youtube_key, mood, mode, region, style, minutes,
                     seen.add(identity)
                     items.append(item)
             if items:
-                offset = ((page - 1) * 5) % len(items)
+                offset = ((page - 1) * (5 if len(items) > 5 else 1)) % len(items)
                 items = (items[offset:] + items[:offset])[:5]
             if items:
                 reasons.append("Showing Apple catalogue search because no matching MusicBrainz tracks were verified.")

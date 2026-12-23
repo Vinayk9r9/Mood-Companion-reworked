@@ -607,3 +607,9 @@ form textarea {
 .meal-popup h3 { flex: 1; margin: 0; }
 .meal-popup a { text-decoration: underline; }
 @media (max-width: 650px) { .meal-popup { bottom: 86px; } }
+
+.bench-grid { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,360px),1fr)); gap: 18px; }
+.bench-grid > div { overflow-x: auto; }
+.bench-grid table { width:100%; border-collapse: collapse; font-size: .85rem; font-variant-numeric: tabular-nums; }
+.bench-grid th, .bench-grid td { padding: 7px 5px; border-bottom:1px solid var(--line); text-align:right; }
+.bench-grid th:first-child { text-align: left; }

@@ -54,7 +54,10 @@ import { choiceIndex, choicePrompt } from "./selection.ts";
 import { chatPayload, resolveChatMode, type ChatTurn } from "./chatMode.ts";
 import { FoodSuggestions } from "./FoodSuggestions.tsx";
 import { FunMode } from "./FunMode.tsx";
+import { fuse, personalClause, classifyClause, type Signal, type SignalReview } from "./signals.ts";
+import { SignalSetup, ReviewPanel } from "./SignalReview.tsx";
 import { quickReply } from "./quickReply.ts";
+import { ModelPrep } from "./ModelPrep.tsx";
 import { parseMoodReport, appendMood, activityPicks } from "./moodHistory.ts";
 import "./style.css";
 const pages = [
@@ -116,6 +119,9 @@ function App() {
     [query, type] = useState(""),
     [reply, answer] = useState(""),
     [track, pick] = useState("");
+  const [review, setReview] = useState<SignalReview | null>(null);
+  const moodRevision = useRef(0);
+  const previousRequest = useRef("");
   const [onlineSaved, setOnlineSaved] = stored<Choice[]>("onlineSaved", []);
   const conversation = useRef<ChatTurn[]>([]);
   const hostedConversation = useRef<ChatTurn[]>([]);
@@ -225,6 +231,8 @@ function App() {
       journal((old) => appendMood(old, name, source));
   }
   function confirmMood(name: string, source = "Confirmed") {
+    moodRevision.current++;
+    setReview(null);
     clearChoices();
     setManual(name);
     snapshot({ name: "Uncertain", until: 0 });
@@ -374,7 +382,8 @@ function App() {
     if (lastDiscoveryKey.current !== key)
       void loadOnline("all", "", target, f.minutes);
   }, [p.ready, p.online, p.region, target, mode, f.minutes, page, reconnect]);
-  function command(input: string, signal: AbortSignal) {
+  async function command(input: string, signal: AbortSignal, tone?: Signal) {
+    setReview(null);
     let q = input.toLowerCase();
     setChatSource("");
     function respond(s: string) {
@@ -401,7 +410,32 @@ function App() {
       clearChoices();
       return respond("Returning to wake-phrase standby.");
     }
-    const reported = parseMoodReport(input, choices.length > 0);
+    const toneCheck = /^check my tone[.!? ]*$/i.test(q.trim());
+    if (toneCheck && manual) return respond("Your selected mood is active. Choose Auto for optional mood checks.");
+    if (toneCheck && (!p.voiceSignal || !tone))
+      return respond("Enable voice checks in Privacy, start local Whisper listening and say check my tone.");
+    const acceptHint = review?.proposal && q.trim().replace(/[.!]+$/, "") === "use " + review.proposal.toLowerCase();
+    const reported = acceptHint ? {mood: review!.proposal!, request: choices.length ? previousRequest.current : ""}
+      : parseMoodReport(input, choices.length > 0);
+    if (!reported && !manual && (p.textSignal || (p.voiceSignal && tone))) {
+      const revision = moodRevision.current;
+      const clause = personalClause(input);
+      const text = p.textSignal && clause ? await classifyClause(clause, signal) : undefined;
+      if (signal.aborted || revision !== moodRevision.current) return "";
+      const speech = p.voiceSignal && (toneCheck || clause || /^(recommend|suggest|find|give me|show me|play)\b/.test(q)) ? tone : undefined;
+      if (text || speech) {
+        const check = fuse(autoMood.name, text, speech);
+        setReview(check);
+        if (toneCheck || (clause && !/\b(?:recommend|suggest|movie|music|activity|activities|film|song|funny|comedy|watch|play|listen)\b/.test(q))) {
+          if (check.agreement === "conflict") return respond("The signals disagree. Which mood would you like to use?");
+          if (toneCheck && !check.proposal) return respond("No clear voice estimate. You can tell me how you feel.");
+          if (check.proposal) return respond("Would you like picks for " + check.proposal + "? Say use " + check.proposal + " or tell me a different mood.");
+          return respond("What would you prefer right now, music, a movie or an activity?");
+        }
+      }
+    }
+    if (!reported && /^i(?: feel| am|'m)(?: feeling)? (?:sad|angry|happy|frustrated|down|afraid|scared|surprised|disgusted) (?:and|but|or) (?:sad|angry|happy|frustrated|down|afraid|scared|surprised|disgusted)[.! ]*$/.test(q.trim()))
+      return respond("Which feeling should I use for your picks? You can also ask for something funny or relaxing.");
     if (reported) {
       const prior = choices[0];
       const kind = prior?.kind === "music" || (prior?.kind === "offline" && prior.item.kind === "Music")
@@ -412,7 +446,7 @@ function App() {
       confirmMood(reported.mood, "Self-report");
       // A mood change during selection refreshes that category, rather than
       // silently choosing a stale item. A report outside selection suggests activities.
-      q = reported.request || "recommend " + kind;
+      q = reported.request || (prior && previousRequest.current) || "recommend " + kind;
     }
     if (/^(?:open |start |show me |show )?(?:fun mode|memes|meme mode|funny memes)[.! ]*$/.test(q.trim())) {
       nav(10);
@@ -436,7 +470,7 @@ function App() {
           ? "movies" : previous?.kind === "offline" && previous.item.kind === "Activities"
             ? "activities" : page === 2 ? "movies" : page === 3 ? "music" : page === 4 ? "activities" : "";
       if (!kind) return respond("Would you like new movie, music, or activity picks?");
-      q = "recommend " + kind;
+      q = previousRequest.current || "recommend " + kind;
     }
     if (!reported && choices.length) {
       const index = choiceIndex(
@@ -698,7 +732,7 @@ function App() {
       ? 4
       : /music|song|play |listen/.test(q)
         ? 3
-        : /movie|watch|show|film|funny|\btv\b|series/.test(q)
+        : /movie|watch|show|film|funny|comedy|\btv\b|series/.test(q)
           ? 2
           : 0;
     let minutes = Number(q.match(/(\d+)\s*min/)?.[1] || 0);
@@ -706,13 +740,18 @@ function App() {
     let next = {
       ...filters,
       minutes,
-      genre: /funny/.test(q)
+      genre: /funny|comedy/.test(q)
         ? "Comedy"
         : /relax/.test(q) && pageId === 3
           ? "Ambient"
           : "",
     };
     clearChoices();
+    // Retain only search terms for "more", never the personal clause.
+    const qualifiers = q.match(/\b(?:funny|comedy|animation|animated|drama|family|relax|calm|ambient|classical|jazz|piano|instrumental|soundtrack)\b/g) || [];
+    const category = pageId === 4 ? "activities" : pageId === 3 ? "music" : pageId === 2
+      ? (/\b(?:tv|series|shows?)\b/.test(q) && !/show me/.test(q) ? "tv" : /movie|film/.test(q) ? "movie" : "watch") : "";
+    previousRequest.current = category ? ["recommend",category,...qualifiers,minutes ? minutes+" min" : ""].join(" ").trim() : "";
     const requestSeed = seed + 1;
     shuffle(requestSeed);
     const freshMood = reported?.mood || captureCurrentMood();
@@ -791,7 +830,7 @@ function App() {
       lastOnline.current = null;
       const kind = /movie|film/.test(q)
         ? "movie"
-        : /\btv\b|series|show/.test(q)
+        : /\btv\b|series|\bshows?\b(?! me)/.test(q)
           ? "tv"
           : "all";
       const genre = /funny|comedy/.test(q)
@@ -955,6 +994,8 @@ function App() {
             if (
               key === "wake" ||
               key === "autoFinishDictation" ||
+              key === "textSignal" ||
+              key === "voiceSignal" ||
               key === "wakeChime" ||
               key === "speak" ||
               key === "followup"
@@ -962,6 +1003,7 @@ function App() {
               voice.stop();
               voice.clearTest();
             }
+            if (key === "textSignal" || key === "voiceSignal") setReview(null);
             pref({ [key]: !p[key] });
           }}
         />
@@ -971,6 +1013,12 @@ function App() {
   }
   const privacy = (
     <div className="panel stack">
+      <h2>Optional mood checks</h2>
+      {toggle("textSignal","Check wording in personal messages locally")}
+      {toggle("voiceSignal","Check tone in local Whisper commands")}
+      <p>Checks use English text and accepted voice commands. Start local listening separately for voice. A combined estimate needs your confirmation before it changes your selection. Model scores can be wrong.</p>
+      <SignalSetup />
+      <h2>Data and voice settings</h2>
       {toggle("history", "Save mood snapshots and notes on this browser")}
       {toggle("online", "Online listings and artwork")}
       {toggle("foodSuggestions", "Optional meal idea popups")}
@@ -1207,6 +1255,8 @@ function App() {
           "ttsSmooth",
           "Smooth speech (buffer entire answer before playback)",
         )}
+      {p.ttsEngine === "kokoro" &&
+        toggle("ttsFastFallback", "Use local system voice if Kokoro takes over 4 seconds to start")}
       {voice.ttsNote && <small role="status">{voice.ttsNote}</small>}
       <p>
         The camera and microphone start only when you enable them. Local voice
@@ -1410,7 +1460,7 @@ function App() {
     <div className="row controls">
       <label>
         Mood
-        <select value={manual} onChange={(e) => confirmMood(e.target.value)}>
+        <select aria-label="Mood" value={manual} onChange={(e) => confirmMood(e.target.value)}>
           <option value="">Auto · {autoMood.name}</option>
           {moods.map((m) => (
             <option key={m}>{m}</option>
@@ -1681,6 +1731,8 @@ function App() {
             {reply && page !== 5 && voice.ttsNote && (
               <small role="status">{voice.ttsNote}</small>
             )}
+            {review && <ReviewPanel review={review} dismiss={()=>setReview(null)}
+              accept={mood=>void voice.send("use " + mood)} />}
             {!!choices.length && (
               <section className="panel stack">
                 <h2>Choose a recommendation</h2>
@@ -1946,6 +1998,16 @@ function App() {
                     : "Tap Listen for one command. Browser speech recognition may send audio to your browser provider."}
                 </p>
                 {voice.controls}
+                <ModelPrep
+                  local={chatMode === "local" || chatMode === "auto"}
+                  neural={p.speak && p.ttsEngine === "kokoro"}
+                  voice={p.ttsVoice}
+                  speed={p.ttsSpeed}
+                  busy={voice.on || voice.state.startsWith("Speaking") || voice.state === "Processing"}
+                />
+                {p.voiceSignal && <small>{p.wake && p.wakeEngine === "whisper"
+                  ? "Voice checks on. Say “check my tone” after the wake cue."
+                  : "Voice checks require offline wake mode with Faster Whisper."}</small>}
                 {chatSource && <small role="status">{chatSource}</small>}
                 {voice.ttsNote && <small role="status">{voice.ttsNote}</small>}
                 {voice.latency !== null && (

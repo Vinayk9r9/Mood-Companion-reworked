@@ -77,8 +77,22 @@ class MusicTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(params["offset"], 20)
                 return {"recordings": []}
             return {"results": [catalogue(f"Piano Track {i}") for i in range(15)]}
-        result = await discover_music(fetch, "", "Sad", "Match", "IN", "", 0, page=2)
+        result = await discover_music(fetch, "", "Sad", "Match", "IN", "Piano", 0, page=2)
         self.assertEqual([x["title"] for x in result["items"]], [f"Piano Track {i}" for i in range(5,10)])
+
+    async def test_variety_preserves_an_explicit_style_and_surprise_ignores_mood(self):
+        queries = []
+        async def fetch(url, params, headers=None):
+            if url == MUSICBRAINZ:
+                queries.append(params["query"])
+            return {}
+        for mode, style in [("Match", ""), ("Change", "Jazz"), ("Surprise", "")]:
+            for page in range(1,4):
+                await discover_music(fetch, "", "Sad", mode, "IN", style, 0, page=page)
+        self.assertEqual(len(set(queries[:3])), 3)
+        self.assertEqual(len(set(queries[3:6])), 1)
+        self.assertIn('tag:"jazz"', queries[3])
+        self.assertIn('tag:"instrumental"', queries[6])
 
     def test_filters(self):
         track = {"title": "Quiet Piano", "artist": "Example Artist"}

@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { Camera, Mic, Square, Pause, VolumeX } from "lucide-react";
 import { playNeural, NeuralVoiceError } from "./NeuralVoice.ts";
+import type { Signal } from "./signals.ts";
+import { ExpressionBench } from "./ExpressionBench.tsx";
 import { Tracker, type Scores, type Pref } from "./core.ts";
 export function CameraPanel({
   active,
@@ -144,6 +146,7 @@ export function CameraPanel({
     }
   }, [active]);
   return (
+    <>
     <section hidden={!visible} className="panel camera">
       <div>
         <div className="preview">
@@ -254,11 +257,13 @@ export function CameraPanel({
         </p>
       </div>
     </section>
+    <div hidden={!visible || !compare}><ExpressionBench comparison={comparison} /></div>
+    </>
   );
 }
 export function useVoice(
   p: Pref,
-  run: (q: string, signal: AbortSignal) => string | Promise<string>,
+  run: (q: string, signal: AbortSignal, tone?: Signal) => string | Promise<string>,
   insertDictation: (text: string) => void,
 ) {
   const rec = useRef<any>(null),
@@ -340,7 +345,7 @@ export function useVoice(
     if (local) resumeLocal(local);
     else status(rec.current ? "Listening" : "Idle");
   }
-  async function send(q: string, local?: WebSocket) {
+  async function send(q: string, local?: WebSocket, tone?: Signal) {
     if (!q.trim()) return;
     // Typed commands stop an existing local mic session before speech.
     if (!local && socket.current) stop();
@@ -359,7 +364,7 @@ export function useVoice(
     pausedSocket.current = local || null;
     let answer: string;
     try {
-      answer = await latest.current(q, controller.signal);
+      answer = await latest.current(q, controller.signal, tone);
       if (controller.signal.aborted || pendingCommand.current !== controller)
         return;
     } catch {
@@ -403,7 +408,8 @@ export function useVoice(
       if (config.ttsSmooth) status("Speaking · preparing smooth audio");
       try {
         if (!ctx) throw new NeuralVoiceError(false);
-        await playNeural(
+        let firstAudio: number | undefined;
+        const playback = await playNeural(
           ctx,
           answer,
           config.ttsVoice,
@@ -411,15 +417,22 @@ export function useVoice(
           controller.signal,
           (ms) => {
             status("Speaking · microphone paused");
+            firstAudio = ms;
             setTtsNote("Kokoro first audio queued: " + ms + " ms");
           },
           config.ttsSmooth,
+          config.ttsFastFallback ? 4000 : 0,
         );
+        if (!controller.signal.aborted && firstAudio !== undefined)
+          setTtsNote("Kokoro first audio queued: " + firstAudio + " ms · " +
+            playback.underruns + " playback gap(s)");
         done();
         return;
       } catch (error) {
         if (controller.signal.aborted) return;
-        setTtsNote(error instanceof NeuralVoiceError && error.started
+        setTtsNote(error instanceof NeuralVoiceError && error.slow
+          ? "Kokoro took over 4 seconds to start · trying local system voice."
+          : error instanceof NeuralVoiceError && error.started
           ? "Kokoro interrupted · retrying once from the beginning with a local system voice."
           : "Kokoro unavailable · trying local browser voice.");
       }
@@ -507,6 +520,7 @@ export function useVoice(
                   engine: p.wakeEngine,
                   wakeChime: !test && p.wakeChime,
                   followup: !test && p.followup,
+                  ...(!test && p.wakeEngine === "whisper" && p.voiceSignal ? { voiceSignal: true } : {}),
                   test,
                 },
           ),
@@ -537,7 +551,7 @@ export function useVoice(
             if (socket.current === ws && ws.readyState === WebSocket.OPEN)
               ws.send("cue-done");
           });
-      } else if (data.command) send(data.command, ws);
+      } else if (data.command) send(data.command, ws, data.voiceSignal);
       else if (data.state) {
         status(data.state);
         if (dictate) setRecording(data.recording === true);

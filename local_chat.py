@@ -7,6 +7,7 @@ import httpx
 MODEL = "qwen2.5:1.5b"
 LEGACY_MODEL = "qwen3:4b"
 URL = "http://127.0.0.1:11434/api/chat"
+WARM_URL = "http://127.0.0.1:11434/api/generate"
 SYSTEM = (
     "You are a student media app's factual general-knowledge assistant. Answer in plain "
     "English, directly, in at most three short sentences. Admit uncertainty. You have no "
@@ -86,3 +87,18 @@ async def chat_answer(question, history):
         res.raise_for_status()
         data = res.json()
         return ChatResult(final_text(data), model, model_timing(data))
+
+
+async def warm_chat():
+    """Load the approved installed local model without a user prompt."""
+    model = requested_model()
+    async with httpx.AsyncClient(timeout=32, trust_env=False, follow_redirects=False) as client:
+        response = await client.post(WARM_URL, json={
+            "model": model, "prompt": "", "stream": False,
+            "options": {"num_ctx": 2048}, "keep_alive": "15m",
+        })
+        response.raise_for_status()
+        data = response.json()
+    if not isinstance(data, dict) or data.get("done") is not True:
+        raise ValueError("Warm-up did not complete")
+    return {"model": model, "timing": model_timing(data)}

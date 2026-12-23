@@ -1,0 +1,3 @@
+# Keep downloaded model weights and temporary downloads out of Git.
+*
+!.gitignore

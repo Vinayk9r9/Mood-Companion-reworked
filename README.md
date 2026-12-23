@@ -192,7 +192,7 @@ migrated to the compact model automatically. Truncated answers and recognizable
 unmarked deliberation are rejected before display or speech. The guard is not
 a guarantee that a language model will never produce inaccurate text.
 No downloads or model loading happen until explicitly requested.
-For optional prewarming, run `ollama run qwen2.5:1.5b ""` yourself.
+For optional prewarming, choose **Prepare local AI** in Assistant, or run `ollama run qwen2.5:1.5b ""` yourself. The in-app preparation uses a fixed empty local prompt, never sends question text or history, never falls back to hosted AI, and does not open the microphone. Choose **Prepare Kokoro voice** when neural speech is enabled to load and synthesize a short fixed phrase without playing it. Preparation is optional and uses RAM/VRAM. Cancel preparation or start a command to stop waiting; in-progress local CPU work may still finish.
 The model remains loaded for up to 15 minutes after a request; that uses RAM/VRAM.
 
 Short greetings and thanks bypass the model entirely. A smaller history and
@@ -209,14 +209,13 @@ With the server running, benchmark the local engine from
 python benchmark_chat.py
 ```
 
-Run twice to compare cold/warm behaviour. The printed latency excludes speech
+Use `python benchmark_chat.py --engine both --prepare` to prepare both engines and measure fixed prompts with each. Use `--engine tts` to measure Kokoro separately. First PCM arrival, total synthesis time, audio duration and real-time factor are reported. These do not include audible playback or microphone recognition. A factor below 1 means generation was faster than the resulting audio duration. Run without `--prepare` after restarting the server and unloading Ollama to measure cold behaviour. Run twice to compare cold/warm behaviour. The printed latency excludes speech
 recognition and text-to-speech; compare the existing transcription latency and
 Kokoro first-audio timing separately. The smaller model trades answer quality
 for size and speed. No measured speedup is claimed until real-device inference
 is tested. Streaming final text is deliberately deferred: the existing
 complete-answer check prevents leaking model deliberation into text or audio.
-Kokoro's smooth/streamed playback choices and all wake, microphone and privacy
-controls are unchanged. Hosted AI still requires an authorized service and
+Kokoro's smooth playback setting still buffers the full bounded response. With it off, streamed playback starts after roughly half a second of audio is available (or the short response ends), coalesces small PCM fragments and reports playback gaps. Slow inference may still cause audible pauses. The optional **Use local system voice if Kokoro takes over 4 seconds to start** setting applies a first-audio deadline to either playback mode. It falls back only to a system voice marked local, or leaves text visible if none is available. It is off by default; enable it when response speed matters more than neural voice quality. The four seconds exclude Q&A generation and transcription. Interrupting Q&A cancels the upstream HTTP request when the backend detects disconnection. All existing wake, microphone and privacy controls remain available. Hosted AI still requires an authorized service and
 consent; no provider keys are included.
 
 ## Conversational mood, journal graph and activities
@@ -274,3 +273,88 @@ You can also request a meal idea manually. With online listings enabled, the
 popup offers generic delivery websites for supported country codes. These links
 do not check food availability, pass mood/location, or place orders. All food
 ideas are optional, not mood treatments or dietary recommendations.
+
+## PC mood checks and expression benchmark
+
+Android development is paused. This update targets the React + FastAPI PC application.
+Existing camera, explicit mood reports, online listings, local commands and voice controls
+work without downloading either new model. Both experimental checks are **off by default**.
+
+### Test the camera first
+
+In Live monitor, with the camera off, turn on **Compare both models on the same camera frame**
+and then **Enable camera**. This needs both models from the expression setup above.
+Select the expression you intend to show before the trial. Hold it briefly and click
+**Count frame** once, regardless of which model looks more accurate. The last valid
+pair is used. Relax between trials. Check Sad, Angry and Disgusted alongside Neutral,
+Happy, Surprised and Fearful, ideally with equal numbers of independent attempts in
+different lighting. Use Undo for an accidental double count. Export aggregate JSON
+before reloading. Turn comparison off for daily use.
+
+The table measures top-1 agreement with your intended expression on valid paired
+frames, before tracking/calibration. Rows are targets, columns predictions, including
+Uncertain. Per-class precision divides correct predictions by all predictions of the
+class. Recall divides correct predictions by the number of trials for that class.
+Macro F1 averages F1 across tested classes. A dash means no denominator. Median and
+p95 refer to each classifier, excluding shared detection, network and display time.
+No raw frames are kept. **A few posed trials cannot establish emotion accuracy.**
+Do not switch the default on the basis of one trial. The separate folder benchmark
+also measures face detection coverage. Neither mode trains a model.
+
+### Optional text and voice models
+
+Stop the local server. In PowerShell in the project directory, use the existing Python
+3.11 environment. For voice checks, the existing local Faster Whisper setup is required.
+Run one of `python setup_signals.py text`, `python setup_signals.py voice` or the
+combined command below. Initial downloads need internet access. The installer verifies
+size and SHA-256 before replacing a file. Weights are ignored by Git.
+
+```powershell
+Set-Location "D:\Project\Mood-Companion"
+.\.venv\Scripts\python.exe -m pip install -r requirements-signals.txt
+.\.venv\Scripts\python.exe setup_signals.py both
+npm.cmd run build
+.\.venv\Scripts\python.exe -m uvicorn server:app --host 127.0.0.1 --port 8000
+```
+
+- English text (~84.9 MB including tokenizer): [quantized DistilRoBERTa](https://huggingface.co/onnx-community/emotion-english-distilroberta-base-ONNX), from [j-hartmann](https://huggingface.co/j-hartmann/emotion-english-distilroberta-base).
+- Voice (~95.4 MB): [quantized Wav2Vec2](https://huggingface.co/smkrv/speech-emotion-classification-onnx), from [prithivMLmods](https://huggingface.co/prithivMLmods/Speech-Emotion-Classification). Calm maps to Neutral after classification.
+- The models are optional external dependencies. Review their model cards and terms before redistribution. No weights are bundled with the patch.
+
+At http://127.0.0.1:8000 open **Privacy → Optional mood checks**. The installation
+indicator checks dependencies and file sizes. Checksums are verified on first load.
+Use **Auto** for suggestions. Enable either check independently.
+
+1. In Assistant try “I had a rough day. Can you suggest something funny?”
+   Only an eligible first-person clause goes to the local text classifier. It can
+   abstain. The requested style still takes priority. Try “I'm sad, but I want
+   something funny” to set a mood explicitly and request comedy.
+2. For voice, choose offline wake mode with Faster Whisper and start local
+   listening explicitly. After the chime say “Check my tone” or “Recommend a
+   movie for this evening”. Use a few seconds of clear speech. Voice checks
+   apply only to eligible accepted commands, never test sessions, standby-only
+   speech, Vosk, browser speech or unsent dictation. If the wake phrase is in
+   the same utterance, the clip may include it. In-memory PCM is resampled to
+   16 kHz, quality checked and cropped to at most four seconds. No recording
+   goes to a hosted service. Hosted general Q&A is a separate opt-in feature.
+3. The latest stable camera label at request time and eligible same-turn signals
+   are compared. A model must reach a score of 0.65 and a margin of 0.20.
+   These are conservative heuristics, not calibrated probabilities. A conflict
+   produces no combined suggestion. A single usable text or voice signal can
+   offer a tentative suggestion. Accept with **Use [mood]** or say “Use Sad”
+   when Sad was suggested. Dismiss to keep current settings. A new command
+   replaces the previous check. Only confirmation modifies the manual selection.
+   Camera Auto, existing held snapshots and opt-in camera journaling still operate
+   independently. Disable journaling if you do not want camera estimates recorded.
+4. Repeated “more picks” requests retain search terms such as genre, style and
+   minutes. Mood-based music searches rotate among three styles. A named style stays
+   fixed, and existing age and region filters still apply. Providers can return repeats.
+
+Time the local classifiers with `python benchmark_signals.py` or add
+`--wav "D:\path\to\consented-clip.wav"` for local 1–8 second, mono, 16-bit PCM input.
+The script does not open the microphone or upload files. Timings include first
+load and warm median, excluding speech recognition, camera and playback.
+Scores are tentative expressions, not measurements of a person's real feelings.
+There is no claim of matching a published accuracy figure. Optional model calls
+can add latency. Each check waits up to 2.4 seconds before continuing without a
+result. A timed-out CPU operation may finish in the background.

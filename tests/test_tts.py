@@ -90,3 +90,13 @@ class TtsTests(unittest.TestCase):
             self.assertEqual(r.headers["X-PCM-Sample-Rate"], "24000")
             self.assertEqual(r.content, b"\x00\x01"*2)
             self.assertEqual(mock.call_count, 2)
+
+    def test_prepare_does_not_play_audio_or_use_user_text(self):
+        with TestClient(app) as client, patch("server.synthesize", return_value=b"\x00\x01") as synth:
+            result = client.post("/api/tts/prepare", json={"voice": "bf_emma", "speed": 0.85})
+            self.assertEqual(result.status_code, 200)
+            self.assertGreaterEqual(result.json()["elapsed_ms"], 0)
+            synth.assert_called_once_with("Ready.", "bf_emma", 0.85)
+            self.assertEqual(client.post("/api/tts/prepare", json={"speed": 12}).status_code, 422)
+        with TestClient(app) as client, patch("server.synthesize", side_effect=RuntimeError("missing")):
+            self.assertEqual(client.post("/api/tts/prepare", json={}).status_code, 503)

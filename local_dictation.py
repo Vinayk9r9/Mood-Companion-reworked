@@ -106,6 +106,8 @@ class WhisperRecognizer:
     def __init__(self, model, rate):
         self.model, self.rate = model, rate
         self.boundary = SpeechBoundary(rate)
+        self.keep_for_signal = False
+        self._completed = None
         self.text = ""
         self.elapsed_ms = None
         self.started_at = None
@@ -119,14 +121,21 @@ class WhisperRecognizer:
             return False
         start = time.monotonic()
         self.text = transcribe(self.model, pcm, self.rate, language="en")
+        if self.keep_for_signal:
+            self._completed = pcm
         self.elapsed_ms = round((time.monotonic() - start) * 1000)
         return True
+
+    def take_audio(self):
+        pcm, self._completed = self._completed, None
+        return pcm
 
     def Result(self):
         import json
         return json.dumps({"text": self.text, "elapsed_ms": self.elapsed_ms, "started_at": self.started_at})
 
     def Reset(self):
+        self._completed = None
         self.boundary.reset()
         self.text = ""
         self.started_at = None

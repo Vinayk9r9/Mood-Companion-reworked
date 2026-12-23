@@ -10,6 +10,7 @@ from queue import Queue, Empty, Full
 from fastapi import WebSocket, WebSocketDisconnect
 from starlette.concurrency import run_in_threadpool
 from local_dictation import dictate, open_whisper_recognizer
+from local_signals import voice_signal
 
 MODEL = Path(__file__).parent / "models" / "vosk-model-small-en-us-0.15"
 session_lock = asyncio.Lock()
@@ -23,6 +24,14 @@ def valid_phrase(phrase):
     return isinstance(phrase, str) and len(phrase) <= 80 and bool(
         re.fullmatch(r"[a-zA-Z]+(?: +[a-zA-Z]+){1,7}", phrase.strip())
     )
+
+
+def check_tone_for(command):
+    # Control commands, title/number choices and general Q&A bypass the model.
+    return bool(re.match(
+        r"^(?:i|my|recommend|suggest|find|give me|show me|play|check my tone)\b",
+        command.strip(), re.I,
+    ))
 
 
 def one_edit(a, b):
@@ -142,6 +151,9 @@ async def voice_socket(ws: WebSocket):
             sd, rec, rate = await run_in_threadpool(open_whisper_recognizer if engine == "whisper" else open_recognizer)
             if receiver.done():
                 return
+            analyze_voice = engine == "whisper" and not testing and config.get("voiceSignal") is True
+            if analyze_voice:
+                rec.keep_for_signal = True
             audio = Queue(maxsize=12)
 
             def callback(data, frames, timing, status):
@@ -161,6 +173,7 @@ async def voice_socket(ws: WebSocket):
                     deadline = time.monotonic() + 12
                     result = None
                     command = None
+                    command_audio = None
                     elapsed_ms = None
                     while not receiver.done():
                         now = time.monotonic()
@@ -200,6 +213,12 @@ async def voice_socket(ws: WebSocket):
                                 followup_active = False
                                 followup_remaining = 5
                             command = wake.accept(heard, at)
+                            if analyze_voice:
+                                # Drain every final utterance, including ignored standby speech.
+                                if command:
+                                    command_audio = rec.take_audio()
+                                else:
+                                    rec.take_audio()
                             if command:
                                 if followup_active:
                                     followup_remaining = max(0, followup_remaining - 1)
@@ -234,7 +253,21 @@ async def voice_socket(ws: WebSocket):
                     await ws.send_json({"testResult": result, "elapsed_ms": elapsed_ms} if engine == "whisper" else {"testResult": result})
                     return
                 # Release the mic while executing the command / speaking.
-                await ws.send_json({"command": command, "elapsed_ms": elapsed_ms} if engine == "whisper" else {"command": command})
+                payload = {"command": command}
+                if engine == "whisper":
+                    payload["elapsed_ms"] = elapsed_ms
+                if command_audio and check_tone_for(command):
+                    try:
+                        payload["voiceSignal"] = await asyncio.wait_for(
+                            asyncio.to_thread(voice_signal, command_audio, rate), timeout=2.4)
+                    except TimeoutError:
+                        payload["voiceSignal"] = {"status": "busy"}
+                    finally:
+                        command_audio = None
+                    if receiver.done():
+                        return
+                command_audio = None
+                await ws.send_json(payload)
                 action = await asyncio.wait_for(receiver, 200)
                 if action not in ("resume", "resume-followup"):
                     return

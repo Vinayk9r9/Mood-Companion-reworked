@@ -406,6 +406,8 @@ export const defaults = {
   light: false,
   history: false,
   foodSuggestions: false,
+  textSignal: false,
+  voiceSignal: false,
   online: false,
   wake: false,
   wakePhrase: "Hey Mood Companion",
@@ -417,6 +419,7 @@ export const defaults = {
   speak: false,
   ttsEngine: "browser",
   ttsSmooth: true,
+  ttsFastFallback: false,
   followup: false,
   localChat: false, // legacy setting; migrated to chatMode
   chatMode: "",

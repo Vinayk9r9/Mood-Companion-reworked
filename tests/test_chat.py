@@ -147,3 +147,49 @@ class HybridChatTests(unittest.TestCase):
             result = client.post("/api/chat", json=request).json()
             self.assertEqual((result["answer"], result["source"]), ("Hosted answer", "hosted"))
             local.assert_not_awaited()
+
+
+class PreparationTests(unittest.IsolatedAsyncioTestCase):
+    async def test_chat_warmup_is_fixed_loopback_and_sends_no_history(self):
+        from local_chat import warm_chat, WARM_URL
+        manager, client = AsyncMock(), AsyncMock()
+        manager.__aenter__.return_value = client
+        response = MagicMock()
+        response.json.return_value = {"done": True, "load_duration": 250000000}
+        client.post.return_value = response
+        with patch.dict("os.environ", {"LOCAL_CHAT_MODEL": MODEL}), patch("local_chat.httpx.AsyncClient", return_value=manager) as factory:
+            result = await warm_chat()
+        self.assertEqual(result, {"model": MODEL, "timing": {"load_ms": 250}})
+        self.assertEqual(client.post.call_args.args[0], WARM_URL)
+        self.assertEqual(client.post.call_args.kwargs["json"], {
+            "model": MODEL, "prompt": "", "stream": False,
+            "options": {"num_ctx": 2048}, "keep_alive": "15m"})
+        self.assertFalse(factory.call_args.kwargs["trust_env"])
+
+    async def test_disconnected_request_cancels_upstream(self):
+        import asyncio
+        from fastapi import HTTPException
+        from server import while_connected
+        cancelled = asyncio.Event()
+        async def remote():
+            try:
+                await asyncio.sleep(10)
+            finally:
+                cancelled.set()
+        request = MagicMock()
+        request.is_disconnected = AsyncMock(return_value=True)
+        with self.assertRaises(HTTPException) as failure:
+            await asyncio.wait_for(while_connected(request, remote()), 2)
+        self.assertEqual(failure.exception.status_code, 499)
+        self.assertTrue(cancelled.is_set())
+
+    def test_prepare_route_never_contacts_hosted(self):
+        with TestClient(app) as client, patch("server.warm_chat", new=AsyncMock(return_value={"model": MODEL, "timing": {}})) as warm, patch("server.hosted_answer", new=AsyncMock()) as hosted:
+            result = client.post("/api/chat/prepare")
+            self.assertEqual(result.status_code, 200)
+            self.assertEqual(result.json()["model"], MODEL)
+            self.assertGreaterEqual(result.json()["elapsed_ms"], 0)
+            warm.assert_awaited_once()
+            hosted.assert_not_awaited()
+        with TestClient(app) as client, patch("server.warm_chat", new=AsyncMock(side_effect=TimeoutError())):
+            self.assertEqual(client.post("/api/chat/prepare").status_code, 503)

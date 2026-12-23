@@ -1,9 +1,11 @@
 // Stream bounded signed little-endian mono PCM chunks via the loopback server.
 export class NeuralVoiceError extends Error {
   started: boolean;
-  constructor(started: boolean) {
+  slow: boolean;
+  constructor(started: boolean, slow = false) {
     super("Local neural speech unavailable");
     this.started = started;
+    this.slow = slow;
   }
 }
 export async function playNeural(
@@ -14,13 +16,18 @@ export async function playNeural(
   signal: AbortSignal,
   onStart: (ms: number) => void,
   smooth = false,
+  firstAudioDeadline = 0,
 ) {
-  const abort = AbortSignal.any([signal, AbortSignal.timeout(100000)]);
+  const firstAudioAbort = new AbortController();
+  const abort = AbortSignal.any([signal, AbortSignal.timeout(100000), firstAudioAbort.signal]);
+  const firstAudioTimer = firstAudioDeadline > 0
+    ? setTimeout(() => firstAudioAbort.abort(), firstAudioDeadline)
+    : undefined;
   const startedAt = performance.now();
   const sources = new Set<AudioBufferSourceNode>();
   let started = false,
     nextTime = 0,
-    carry: number | undefined;
+    underruns = 0;
   let drained: (() => void) | undefined;
   let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
   function cleanup() {
@@ -52,12 +59,14 @@ export async function playNeural(
       if (!sources.size) drained?.();
     };
     // Do not inject gaps between adjacent network chunks.
+    if (started && nextTime + 0.05 < ctx.currentTime) underruns++;
     if (!started || nextTime < ctx.currentTime)
       nextTime = ctx.currentTime + 0.075;
     source.start(nextTime);
     nextTime += buffer.duration;
     if (!started) {
       started = true;
+      clearTimeout(firstAudioTimer);
       onStart(Math.round(performance.now() - startedAt));
     }
   }
@@ -78,51 +87,55 @@ export async function playNeural(
     )
       throw Error("Invalid voice response");
     reader = response.body.getReader();
-    const buffered: Uint8Array[] = [];
+    let buffered: Uint8Array[] = [];
     let bufferedLength = 0;
-    while (!abort.aborted) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      if (!value?.length) continue;
-      if (smooth) {
-        bufferedLength += value.length;
-        if (bufferedLength > 12 * 1024 * 1024)
-          throw Error("Speech buffer too large");
-        buffered.push(value);
-        continue;
-      }
-      const bytes = new Uint8Array(
-        value.length + (carry === undefined ? 0 : 1),
-      );
-      if (carry !== undefined) bytes[0] = carry;
-      bytes.set(value, carry === undefined ? 0 : 1);
-      carry = bytes.length % 2 ? bytes[bytes.length - 1] : undefined;
-      queue(bytes);
-      // Bound queued audio and let playback catch up.
-      while (nextTime - ctx.currentTime > 12 && !abort.aborted)
-        await new Promise((resolve) => setTimeout(resolve, 100));
-    }
-    if (smooth && !abort.aborted) {
-      if (!bufferedLength || bufferedLength % 2)
-        throw Error("Invalid buffered PCM");
+    let received = 0;
+    const byteRate = 24000 * 2;
+    function flush() {
+      const count = bufferedLength - (bufferedLength % 2);
+      if (!count) return;
       const joined = new Uint8Array(bufferedLength);
       let offset = 0;
       for (const chunk of buffered) {
         joined.set(chunk, offset);
         offset += chunk.length;
       }
-      queue(joined);
+      queue(joined.subarray(0, count));
+      // HTTP can split a 16-bit sample across two packets.
+      buffered = count < joined.length ? [joined.subarray(count)] : [];
+      bufferedLength = joined.length - count;
     }
-    if (abort.aborted || !started || carry !== undefined)
-      throw Error("Speech interrupted");
+    while (!abort.aborted) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!value?.length) continue;
+      received += value.length;
+      if (received > 12 * 1024 * 1024) throw Error("Speech buffer too large");
+      bufferedLength += value.length;
+      buffered.push(value);
+      if (smooth) continue;
+      // Reserve half a second before initial playback. Coalesce subsequent
+      // network fragments when possible, but drain quickly near underrun.
+      const threshold = started
+        ? (nextTime - ctx.currentTime < 0.20 ? 2 : byteRate * 0.10)
+        : byteRate * 0.50;
+      if (bufferedLength >= threshold) flush();
+      while (nextTime - ctx.currentTime > 12 && !abort.aborted)
+        await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    if (abort.aborted || bufferedLength % 2) throw Error("Speech interrupted");
+    flush();
+    if (!started) throw Error("Speech interrupted");
     if (sources.size)
       await new Promise<void>((resolve) => {
         drained = resolve;
       });
     if (abort.aborted) throw Error("Speech interrupted");
+    return { underruns };
   } catch {
-    throw new NeuralVoiceError(started);
+    throw new NeuralVoiceError(started, firstAudioAbort.signal.aborted);
   } finally {
+    clearTimeout(firstAudioTimer);
     cleanup();
     abort.removeEventListener("abort", cleanup);
   }

@@ -10,8 +10,9 @@ from starlette.concurrency import run_in_threadpool
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from vision import predict
 from local_voice import voice_socket
+from local_signals import text_signal, installed
 from local_tts import synthesize, speech_chunks, SAMPLE_RATE
-from local_chat import chat_answer, IncompleteAnswer
+from local_chat import chat_answer, IncompleteAnswer, warm_chat
 from hosted_chat import hosted_answer, hosted_config
 from tmdb_discovery import discover as discover_tmdb
 from music_discovery import discover_music, MUSICBRAINZ, MusicBrainzRateLimiter
@@ -241,6 +242,20 @@ async def events(
     ]
 
 
+class SignalText(BaseModel):
+    text: str = Field(min_length=1, max_length=480)
+
+
+@app.get("/api/signals/status")
+async def signal_status():
+    return {kind: installed(kind) for kind in ("text", "voice")}
+
+
+@app.post("/api/signals/text")
+async def analyze_text(body: SignalText):
+    return await run_in_threadpool(text_signal, body.text)
+
+
 class ChatTurn(BaseModel):
     role: Literal["user", "assistant"]
     content: str = Field(min_length=1, max_length=900)
@@ -260,16 +275,47 @@ async def chat_status():
     return {"hosted_configured": hosted_config() is not None}
 
 
+async def while_connected(request: Request, operation):
+    """Cancel an upstream HTTP request if the browser abandons it."""
+    task = asyncio.create_task(operation)
+    try:
+        while not task.done():
+            done, _ = await asyncio.wait({task}, timeout=0.15)
+            if done:
+                break
+            if await request.is_disconnected():
+                raise HTTPException(499, "Request cancelled.")
+        return await task
+    finally:
+        if not task.done():
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+
+
+@app.post("/api/chat/prepare")
+async def prepare_chat(request: Request):
+    started = time.perf_counter()
+    try:
+        data = await while_connected(request, asyncio.wait_for(warm_chat(), 35))
+        return {**data, "elapsed_ms": round((time.perf_counter() - started) * 1000)}
+    except httpx.HTTPStatusError as exc:
+        if exc.response.status_code == 404:
+            raise HTTPException(503, "Compact model missing. Run ollama pull qwen2.5:1.5b.") from exc
+        raise HTTPException(503, "Local AI unavailable. Check Ollama setup.") from exc
+    except (httpx.HTTPError, TimeoutError, ValueError) as exc:
+        raise HTTPException(503, "Local AI could not be prepared. Check Ollama setup.") from exc
+
+
 @app.post("/api/chat")
-async def local_chat(body: ChatRequest):
+async def local_chat(request: Request, body: ChatRequest):
     started = time.perf_counter()
     if body.mode == "basic":
         raise HTTPException(400, "General Q&A is disabled in basic mode.")
     if body.mode in ("local", "auto"):
         can_fallback = body.mode == "auto" and body.hosted_consent and hosted_config() is not None
         try:
-            answer = await asyncio.wait_for(chat_answer(body.question, body.history),
-                                           12 if can_fallback else 35)
+            answer = await while_connected(request, asyncio.wait_for(
+                chat_answer(body.question, body.history), 12 if can_fallback else 35))
             return {"answer": answer.answer, "source": "local", "model": answer.model,
                     "elapsed_ms": round((time.perf_counter() - started) * 1000),
                     "timing": answer.timing}
@@ -290,17 +336,32 @@ async def local_chat(body: ChatRequest):
         raise HTTPException(503, "Hosted Q&A is not configured on this server.")
     try:
         # Local app and Q&A history is intentionally never used in a hosted request.
-        answer = await asyncio.wait_for(hosted_answer(body.question, body.hosted_history), 30)
+        answer = await while_connected(request, asyncio.wait_for(hosted_answer(body.question, body.hosted_history), 30))
         return {"answer": answer, "source": "hosted",
                 "elapsed_ms": round((time.perf_counter() - started) * 1000)}
     except (httpx.HTTPError, ValueError, TimeoutError):
         raise HTTPException(503, "Hosted Q&A unavailable. Basic commands still work.")
 
 
-class SpeechRequest(BaseModel):
-    text: str = Field(min_length=1, max_length=900)
+class VoiceSettings(BaseModel):
     voice: Literal["af_heart", "af_sarah", "am_michael", "bf_emma", "bm_george"] = "af_heart"
     speed: float = Field(default=1.0, ge=0.7, le=1.3)
+
+
+class SpeechRequest(VoiceSettings):
+    text: str = Field(min_length=1, max_length=900)
+
+
+@app.post("/api/tts/prepare")
+async def prepare_tts(body: VoiceSettings):
+    started = time.perf_counter()
+    try:
+        # A fixed short phrase initializes the model and phonemizer.
+        # No microphone access, user text or audio playback.
+        await run_in_threadpool(synthesize, "Ready.", body.voice, body.speed)
+    except Exception as exc:
+        raise HTTPException(503, "Kokoro unavailable. Check the optional voice setup.") from exc
+    return {"elapsed_ms": round((time.perf_counter() - started) * 1000)}
 
 
 @app.post("/api/tts")

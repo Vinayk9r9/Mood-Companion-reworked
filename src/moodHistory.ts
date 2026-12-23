@@ -18,9 +18,10 @@ export function parseMoodReport(input: string, awaitingChoice: boolean): MoodRep
   const text = input.toLowerCase().replace(/’/g, "'").trim();
   const prefix = "(?:i(?:'m| am)(?: feeling)?|i feel|my mood is|my current mood is|set (?:my )?mood to)";
   const mood = "(?:really |very |a little |a bit )?(" + labels + ")(?: right now| now| today| at the moment)?";
-  const suffix = "(?:[.!?,]*\\s*(?:(?:and|please|can you)\\s+)?((?:recommend|suggest|find|pick|give me|show me)\\b.*))?[.!]*$";
+  const suffix = "(?:[.!?,]*\\s*(?:(?:and|but|so)\\s+)?(?:(?:please|can you|could you)\\s+)?((?:recommend|suggest|find|pick|give me|show me|play|i want|i'd like)\\b.*))?[.!]*$";
   const match = text.match(new RegExp("^" + prefix + "\\s+" + mood + suffix))
     || (awaitingChoice ? text.match(new RegExp("^" + mood + "[.!]*$")) : null);
+  if (match?.[2] && /^i(?: want|'d like)\b/.test(match[2]) && !/\b(?:something|movie|film|tv|show|music|song|activity|activities|comedy)\b/.test(match[2])) return null;
   return match ? { mood: aliases[match[1]], request: match[2]?.trim() || "" } : null;
 }
 
