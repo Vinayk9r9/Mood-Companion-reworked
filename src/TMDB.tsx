@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { Clapperboard } from "lucide-react";
 export type ScreenPick = {
   id: number;
   kind: "movie" | "tv";
@@ -34,6 +35,23 @@ export async function discoverScreen(
     );
   return result;
 }
+function ScreenPoster({ poster }: { poster: string }) {
+  const [failed, setFailed] = useState("");
+  return (
+    <div className="screen-poster">
+      {poster && poster !== failed ? (
+        <img src={poster} alt="" loading="lazy" width={200} height={300}
+          onError={() => setFailed(poster)} />
+      ) : (
+        <div className="poster-placeholder" aria-label="Poster unavailable">
+          <Clapperboard aria-hidden="true" />
+          <small>No poster</small>
+        </div>
+      )}
+    </div>
+  );
+}
+
 export function TMDBPanel({
   items,
   note,
@@ -50,9 +68,9 @@ export function TMDBPanel({
   const [kind, setKind] = useState<"all" | "movie" | "tv">("all");
   const [genre, setGenre] = useState("");
   return (
-    <section className="panel stack" aria-busy={busy}>
+    <section className="panel stack screen-discovery" aria-busy={busy}>
       <h2>Discover movies & TV · TMDB</h2>
-      <div className="row">
+      <div className="row controls">
         <label>
           Type{" "}
           <select
@@ -84,12 +102,12 @@ export function TMDBPanel({
             "."}
       </p>
       {busy ? (
-        <RecommendationSkeleton testId="tmdb-skeleton" />
+        <RecommendationSkeleton testId="tmdb-skeleton" screen />
       ) : (
-        <div className="grid">
+        <div className="grid screen-grid">
           {items.map((item) => (
-            <article key={item.kind + item.id}>
-              {item.poster && <img className="art" src={item.poster} alt="" />}
+            <article className="screen-card" key={item.kind + item.id}>
+              <ScreenPoster poster={item.poster} />
               <div className="body">
                 <h3>{item.title}</h3>
                 <small>
@@ -130,12 +148,12 @@ export function TMDBPanel({
   );
 }
 
-export function RecommendationSkeleton({ testId }: { testId: string }) {
+export function RecommendationSkeleton({ testId, screen = false }: { testId: string; screen?: boolean }) {
   return (
-    <div className="grid" aria-hidden="true" data-testid={testId}>
+    <div className={screen ? "grid screen-grid" : "grid"} aria-hidden="true" data-testid={testId}>
       {Array.from({ length: 3 }, (_, i) => (
-        <article className="skeleton-card" key={i}>
-          <div className="skeleton skeleton-art" />
+        <article className={screen ? "skeleton-card screen-card" : "skeleton-card"} key={i}>
+          <div className={screen ? "skeleton screen-poster" : "skeleton skeleton-art"} />
           <div className="body">
             <div className="skeleton skeleton-title" />
             <div className="skeleton skeleton-line" />

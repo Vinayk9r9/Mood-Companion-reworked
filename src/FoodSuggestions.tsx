@@ -1,4 +1,6 @@
 import { useEffect, useState, useRef } from "react";
+import { createPortal } from "react-dom";
+import { Utensils, X } from "lucide-react";
 import { mealIdea, popupDue, foodProviders } from "./foodIdeas.ts";
 
 type Props = { enabled: boolean; mood: string; source: string; region: string; online: boolean; now: number };
@@ -22,9 +24,9 @@ export function FoodSuggestions({ enabled, mood, source, region, online, now }: 
   if (!enabled) return null;
   const providers = online ? foodProviders(region) : [];
   return <>
-    <button className="meal-trigger" onClick={show}>Meal idea</button>
-    {idea && <aside className="meal-popup panel stack" aria-label="Optional meal idea">
-      <div className="row"><h3>Meal idea, if you're hungry</h3><button onClick={() => setIdea(null)} aria-label="Dismiss meal idea">✕</button></div>
+    <button className="meal-trigger" onClick={show}><Utensils /> Meal idea</button>
+    {idea && createPortal(<aside className="meal-popup panel stack" aria-label="Optional meal idea">
+      <div className="row"><h3>Meal idea, if you're hungry</h3><button onClick={() => setIdea(null)} aria-label="Dismiss meal idea"><X /></button></div>
       <p role="status"><strong>{idea.dish}</strong></p>
       <small>{idea.context} It is just an idea; choose what suits you.</small>
       {providers.length > 0 ? <>
@@ -32,6 +34,6 @@ export function FoodSuggestions({ enabled, mood, source, region, online, now }: 
         <small>Search for the dish on the website. Local availability is not checked.</small>
       </> : <small>{online ? "No delivery website configured for this region." : "Online links are off."}</small>}
       <button onClick={() => setIdea(null)}>Dismiss</button>
-    </aside>}
+    </aside>, document.querySelector(".app") || document.body)}
   </>;
 }

@@ -1861,7 +1861,7 @@ function App() {
         </main>
       ) : (
         <>
-          <aside>
+          <aside className="app-sidebar">
             <strong>
               <AudioLines />
               Mood Companion
@@ -1883,8 +1883,7 @@ function App() {
             </nav>
           </aside>
           <main>
-            <FoodSuggestions enabled={p.foodSuggestions} mood={current.name} source={current.source} region={p.region} online={p.online} now={now} />
-            <header>
+            <header className="app-header">
               <small>
                 {p.online
                   ? onlineState === "fallback"
@@ -1894,7 +1893,8 @@ function App() {
                       : "Online · " + p.region
                   : "Offline · curated"}{" "}
               </small>
-              <div className="row">
+              <div className="row header-actions">
+                <FoodSuggestions enabled={p.foodSuggestions} mood={current.name} source={current.source} region={p.region} online={p.online} now={now} />
                 {camera && (
                   <button className="active" onClick={() => enable(false)}>
                     <Camera />
@@ -1934,7 +1934,7 @@ function App() {
               </details>
             )}
 
-            <p>
+            <p className="page-date">
               {date.toLocaleString(undefined, {
                 weekday: "long",
                 day: "numeric",
