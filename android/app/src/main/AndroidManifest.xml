@@ -7,7 +7,7 @@
         <intent><action android:name="android.speech.RecognitionService"/></intent>
         <intent><action android:name="android.intent.action.TTS_SERVICE"/></intent>
     </queries>
-    <application android:label="Mood Companion Beta" android:theme="@style/AppTheme"
+    <application android:label="Mood Companion" android:icon="@drawable/ic_mood" android:theme="@style/AppTheme"
         android:allowBackup="false" android:usesCleartextTraffic="false" android:supportsRtl="true">
         <activity android:name=".MainActivity" android:exported="true">
             <intent-filter>

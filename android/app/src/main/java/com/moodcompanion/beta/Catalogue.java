@@ -7,7 +7,9 @@ import java.nio.charset.StandardCharsets;
 import java.util.*;
 
 final class Catalogue {
-    record Pick(String title,String detail,String link) {}
+    record Pick(String title,String detail,String link,String artwork) {
+        Pick(String title,String detail,String link){this(title,detail,link,"");}
+    }
     private static String enc(String s){return android.net.Uri.encode(s);}
     private static JSONObject get(String endpoint,String token)throws Exception {
         HttpURLConnection c=(HttpURLConnection)new URL(endpoint).openConnection();
@@ -21,31 +23,31 @@ final class Catalogue {
             }
         }finally{c.disconnect();}
     }
-    static List<Pick> search(String type,String mood,String mode,String region,String tmdb)throws Exception {
-        if(!type.equals("music")&&!tmdb.isBlank())return screen(type,mood,mode,region,tmdb);
+    static List<Pick> search(String type,String mood,String mode,String region,String tmdb,int rotation)throws Exception {
+        if(!type.equals("music")&&!tmdb.isBlank())return screen(type,mood,mode,region,tmdb,rotation);
         boolean music=type.equals("music");
         String kind=music?"music":type.equals("tv")?"tvShow":"movie";
         String entity=music?"song":type.equals("tv")?"tvSeason":"movie";
         JSONObject data=get("https://itunes.apple.com/search?term="+enc(MoodLogic.term(mood,mode,music))+"&country="+enc(region)+"&media="+kind+"&entity="+entity+"&explicit=No&limit=30","");
         List<Pick> picks=new ArrayList<>();
         JSONArray rows=data.getJSONArray("results");
-        for(int i=0;i<rows.length()&&picks.size()<8;i++){
+        for(int i=0;i<rows.length();i++){
             JSONObject row=rows.getJSONObject(i);
             if(music && !"notExplicit".equalsIgnoreCase(row.optString("trackExplicitness"))) continue;
             if(!music && !Set.of("G","PG","U","U/A 7+","TV-G","TV-Y","TV-Y7","TV-PG").contains(row.optString("contentAdvisoryRating")))continue;
             String title=row.optString("trackName",row.optString("collectionName"));
             String link=row.optString("trackViewUrl",row.optString("collectionViewUrl"));
             if(title.isBlank()||!link.startsWith("https://"))continue;
-            picks.add(new Pick(title,row.optString("artistName")+" · "+row.optString("primaryGenreName")+" · Apple catalogue",link));
+            picks.add(new Pick(title,row.optString("artistName")+" · "+row.optString("primaryGenreName")+" · Apple catalogue",link,row.optString("artworkUrl100")));
         }
-        return picks;
+        return rotate(picks,rotation,8);
     }
-    private static List<Pick> screen(String type,String mood,String mode,String region,String token)throws Exception {
+    private static List<Pick> screen(String type,String mood,String mode,String region,String token,int rotation)throws Exception {
         // Family genre is intentional for a general-audience test; adult titles are excluded.
         String path=type.equals("tv")?"tv":"movie";
         String term=MoodLogic.term(mood,mode,false);
         String extra=term.contains("comedy")?"%2C35":term.contains("drama")?"%2C18":term.contains("animation")?"%2C16":"";
-        String endpoint="https://api.themoviedb.org/3/discover/"+path+"?include_adult=false&with_genres=10751"+extra+"&sort_by=popularity.desc&language=en-US";
+        String endpoint="https://api.themoviedb.org/3/discover/"+path+"?include_adult=false&with_genres=10751"+extra+"&sort_by=popularity.desc&language=en-US&page="+(1+Math.floorMod(rotation,5));
         JSONArray rows=get(endpoint,token).getJSONArray("results");
         List<Pick> picks=new ArrayList<>();
         for(int i=0;i<rows.length()&&picks.size()<5&&i<5;i++){
@@ -77,13 +79,30 @@ final class Catalogue {
                 if(!providers.isEmpty())details="TMDB / JustWatch · "+cert+" · "+String.join(", ",providers);
                 String url=local.optString("link");if(url.startsWith("https://www.themoviedb.org/"))link=url;
             }
-            picks.add(new Pick(row.optString(path.equals("tv")?"name":"title"),details,link));
+            String poster=row.optString("poster_path","");
+            String artwork=poster.startsWith("/")?"https://image.tmdb.org/t/p/w185"+poster:"";
+            picks.add(new Pick(row.optString(path.equals("tv")?"name":"title"),details,link,artwork));
         }
         return picks;
     }
-    static List<Pick> offline(String type,String mood){
-        if(type.equals("music"))return List.of(new Pick(mood.equals("Happy")?"Upbeat instrumental":"Gentle piano","Offline suggestion · availability not verified",""));
-        if(type.equals("tv"))return List.of(new Pick("Bluey","Offline family TV suggestion · availability not verified",""));
-        return List.of(new Pick(mood.equals("Sad")?"Inside Out":"Finding Nemo","Offline family film suggestion · availability not verified",""));
+    static List<Pick> rotate(List<Pick> items,int rotation,int max){
+        List<Pick> picks=new ArrayList<>(items);
+        if(!picks.isEmpty())Collections.rotate(picks,-Math.floorMod(rotation*3,picks.size()));
+        return picks.subList(0,Math.min(max,picks.size()));
+    }
+    static List<Pick> offline(String type,String mood,String mode,int rotation){
+        String context=mode.equals("Change")?"Happy":mode.equals("Surprise")?"Uncertain":mood;
+        if(type.equals("activity"))return AndroidExperience.activities(mood,mode,rotation).stream()
+            .map(a->new Pick(a.title(),a.detail(),"")).collect(java.util.stream.Collectors.toList());
+        String[] names;
+        if(type.equals("music"))names=context.equals("Happy")
+            ?new String[]{"Upbeat instrumental","Acoustic guitar","Jazz instrumentals","Orchestral adventure","Bright piano","Chill instrumental"}
+            :new String[]{"Gentle piano","Ambient instrumental","Acoustic guitar","Classical instrumental","Soft jazz","Calm orchestral"};
+        else if(type.equals("tv"))names=new String[]{"Bluey","Shaun the Sheep","The Magic School Bus","Wild Kratts","Hilda","Arthur"};
+        else if(context.equals("Sad"))names=new String[]{"Inside Out","Finding Nemo","Winnie the Pooh","Paddington","Kiki's Delivery Service","My Neighbor Totoro"};
+        else names=new String[]{"Finding Nemo","Paddington","Ratatouille","The Peanuts Movie","Inside Out","My Neighbor Totoro"};
+        List<Pick> picks=new ArrayList<>();
+        for(String title:names)picks.add(new Pick(title,"Offline suggestion · availability unverified",""));
+        return rotate(picks,rotation,3);
     }
 }
