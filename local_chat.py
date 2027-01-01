@@ -5,6 +5,7 @@ import re
 import httpx
 
 MODEL = "qwen2.5:1.5b"
+INSTRUCT_MODEL = "qwen3:4b-instruct-2507-q4_K_M"
 LEGACY_MODEL = "qwen3:4b"
 URL = "http://127.0.0.1:11434/api/chat"
 WARM_URL = "http://127.0.0.1:11434/api/generate"
@@ -55,6 +56,8 @@ def requested_model():
     # Migrate the previous config automatically. Never silently run the
     # slower reasoning model, even when the compact model is missing.
     value = os.getenv("LOCAL_CHAT_MODEL", MODEL).strip()
+    if value == INSTRUCT_MODEL:
+        return INSTRUCT_MODEL
     if value not in (MODEL, LEGACY_MODEL, ""):
         raise ValueError("Unsupported LOCAL_CHAT_MODEL")
     return MODEL

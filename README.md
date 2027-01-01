@@ -184,6 +184,13 @@ If no eligible hosted service is configured or it fails, the built-in app comman
 
 ## Fast assistant beta and response timing
 
+For the larger non-thinking Qwen3 Instruct model, download
+`ollama pull qwen3:4b-instruct-2507-q4_K_M` explicitly and set
+`LOCAL_CHAT_MODEL=qwen3:4b-instruct-2507-q4_K_M` in the local `.env` file
+(or the server process environment). Restart the backend and choose Local AI.
+The default remains Qwen2.5 1.5B for existing installations; neither model is
+downloaded automatically. Both use the same bounded context and warm-up.
+
 The local assistant uses Qwen2.5 1.5B, a compact instruction model without
 a dedicated deliberation mode. Install it explicitly with
 `ollama pull qwen2.5:1.5b`. If it is missing, the app reports that instead

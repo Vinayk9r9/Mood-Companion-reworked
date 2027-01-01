@@ -12,7 +12,7 @@ from vision import predict
 from local_voice import voice_socket
 from local_signals import text_signal, installed
 from local_tts import synthesize, speech_chunks, SAMPLE_RATE
-from local_chat import chat_answer, IncompleteAnswer, warm_chat
+from local_chat import chat_answer, IncompleteAnswer, warm_chat, requested_model
 from hosted_chat import hosted_answer, hosted_config
 from tmdb_discovery import discover as discover_tmdb
 from music_discovery import discover_music, MUSICBRAINZ, MusicBrainzRateLimiter
@@ -300,7 +300,7 @@ async def prepare_chat(request: Request):
         return {**data, "elapsed_ms": round((time.perf_counter() - started) * 1000)}
     except httpx.HTTPStatusError as exc:
         if exc.response.status_code == 404:
-            raise HTTPException(503, "Compact model missing. Run ollama pull qwen2.5:1.5b.") from exc
+            raise HTTPException(503, f"Local model missing. Run ollama pull {requested_model()}.") from exc
         raise HTTPException(503, "Local AI unavailable. Check Ollama setup.") from exc
     except (httpx.HTTPError, TimeoutError, ValueError) as exc:
         raise HTTPException(503, "Local AI could not be prepared. Check Ollama setup.") from exc
@@ -326,7 +326,7 @@ async def local_chat(request: Request, body: ChatRequest):
                 elif isinstance(exc, IncompleteAnswer):
                     detail = "Local model did not finish a usable answer. Try a shorter question."
                 elif isinstance(exc, httpx.HTTPStatusError) and exc.response.status_code == 404:
-                    detail = "Compact model missing. Run ollama pull qwen2.5:1.5b, then try again."
+                    detail = f"Local model missing. Run ollama pull {requested_model()}, then try again."
                 else:
                     detail = "Local Q&A model unavailable. Check Ollama setup."
                 raise HTTPException(503, detail) from exc
