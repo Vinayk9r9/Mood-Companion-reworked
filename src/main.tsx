@@ -61,6 +61,7 @@ import { ModelPrep } from "./ModelPrep.tsx";
 import { parseMoodReport, appendMood, activityPicks } from "./moodHistory.ts";
 import { actionCommand, actionLabel, actionPage, isActionCancellation, isActionConfirmation,
   parseAssistantAction, type AssistantAction } from "./assistantActions.ts";
+import { moodQuestion, menuNavigation, menuQuestion } from "./appQuestions.ts";
 import "./style.css";
 const pages = [
   "Home",
@@ -440,6 +441,38 @@ function App() {
       clearChoices();
       return respond("Returning to wake-phrase standby.");
     }
+    const asksMood = moodQuestion(input);
+    if (asksMood) {
+      const held = current.name === "Uncertain" && snap.name !== "Uncertain" && snap.until > Date.now()
+        ? ". The held recommendation snapshot is " + snap.name : "";
+      setChatSource("Built-in app state · no model request");
+      return respond((asksMood === "ambiguous" ? "If you mean your mood, " : "") +
+        moodDescription() + held + ". You can select a different mood if the estimate is wrong.");
+    }
+    if (menuQuestion(input)) {
+      // A reference to the menu is clarification, not authorization to execute.
+      if (pending && pending.action.kind === "navigate" && pending.expiresAt > Date.now() && chatMode === "local") {
+        setProposedAction(pending);
+        return respond(pending.label + " is in the app menu. Say confirm action or use the confirmation button.");
+      }
+      setChatSource("Built-in menu · no model request");
+      return respond("The app menu includes " + pages.join(", ") + ". Which page would you like to open?");
+    }
+    const destination = menuNavigation(input);
+    if (destination?.kind === "page") {
+      nav(destination.page);
+      setChatSource("Built-in navigation · no model request");
+      return respond("Opened " + pages[destination.page] + ".");
+    }
+    if (destination?.kind === "clarify-journal") {
+      if (chatMode === "local") {
+        const action = {kind: "navigate", value: "journal"} as const;
+        setProposedAction({action, label: "Open Journal and mood history", choices, expiresAt: Date.now() + 60_000});
+        setChatSource("Built-in clarification · no model request");
+        return respond("Did you mean your Journal? Say confirm action or use the confirmation button.");
+      }
+      return respond("Did you mean your Journal? Say open journal.");
+    }
     const toneCheck = /^check my tone[.!? ]*$/i.test(q.trim());
     if (toneCheck && manual) return respond("Your selected mood is active. Choose Auto for optional mood checks.");
     if (toneCheck && (!p.voiceSignal || !tone))
@@ -481,10 +514,6 @@ function App() {
     if (/^(?:open |start |show me |show )?(?:fun mode|memes|meme mode|funny memes)[.! ]*$/.test(q.trim())) {
       nav(10);
       return respond("Fun mode is open. Pick an original joke and play its sound when ready.");
-    }
-    if (/history|journal/.test(q)) {
-      nav(6);
-      return respond("Here is your journal.");
     }
     if (
       choices.length &&
