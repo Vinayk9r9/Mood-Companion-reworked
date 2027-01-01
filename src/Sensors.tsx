@@ -5,6 +5,7 @@ import type { Signal } from "./signals.ts";
 import { ExpressionBench } from "./ExpressionBench.tsx";
 import { Tracker, colors, type Scores, type Pref } from "./core.ts";
 import { canAutoListen } from "./startup.ts";
+import { voicePhase } from "./voiceUi.ts";
 export function CameraPanel({
   active,
   setActive,
@@ -642,7 +643,7 @@ export function useVoice(
     ttsNote,
     dictating: dictation,
     dictationControls: (
-      <div className="row">
+      <div className="row dictation-actions">
         <button
           type="button"
           disabled={on}
@@ -676,34 +677,26 @@ export function useVoice(
       </div>
     ),
     controls: (
-      <div className="row">
+      <div className="voice-control-strip">
         <button
-          className="primary"
+          type="button"
+          className={on ? "voice-stop" : "primary"}
           disabled={!on && p.wake && !validWake}
           onClick={on ? stop : start}
         >
-          <Mic />
+          {on ? <Square /> : <Mic />}
           {on ? "Stop listening" : p.wake ? "Start local listening" : "Listen"}
         </button>
-        <span aria-live="polite">
-          {!on && p.wake && !validWake && state === "Idle"
+        <span className={"voice-state voice-" + voicePhase(state, on)} aria-live="polite">
+          <span className="voice-state-dot" aria-hidden="true" />
+          <span>{!on && p.wake && !validWake && state === "Idle"
             ? "Enter 2–8 English words in Voice settings."
-            : state}
+            : state}</span>
         </span>
-        {(on || state.startsWith("Speaking")) && (
-          <>
-            <span className="wave">▎▍▊▍▎</span>
-            <button
-              onClick={
-                state.startsWith("Speaking") || state === "Processing"
-                  ? interrupt
-                  : stop
-              }
-              aria-label="Interrupt"
-            >
-              <VolumeX />
-            </button>
-          </>
+        {(state.startsWith("Speaking") || state === "Processing") && (
+          <button type="button" className="voice-interrupt" onClick={interrupt} aria-label="Interrupt">
+            <VolumeX /> Interrupt
+          </button>
         )}
       </div>
     ),

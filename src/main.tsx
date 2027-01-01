@@ -22,6 +22,7 @@ import {
   Moon,
   Smile,
   MessageCircle,
+  Send,
 } from "lucide-react";
 import {
   defaults,
@@ -1739,7 +1740,7 @@ function App() {
   }
   const ask = (compact: boolean) => (
     <form
-      className="row"
+      className="row chat-input-row"
       onSubmit={(e) => {
         e.preventDefault();
         sendDraft();
@@ -1758,7 +1759,7 @@ function App() {
           }
         }}
       />
-      <button type="submit" disabled={voice.dictating || !query.trim()}>Send</button>
+      <button className="primary chat-send" type="submit" disabled={voice.dictating || !query.trim()}><Send /> Send</button>
     </form>
   );
   const conversationActions = (
@@ -1849,7 +1850,9 @@ function App() {
   const chatConversation = (compact: boolean) => (
     <div className={"chat-conversation" + (compact ? " chat-compact" : "")}>
       {voice.controls}
-      <ChatTranscript log={voice.log} pending={voice.state === "Processing"}>
+      {!compact && !voice.on && <small className="assistant-mic-note">{p.wake ? "Local listening stays on until stopped. Enable only when everyone nearby agrees." : "Browser speech recognition may send audio to your browser provider."}</small>}
+      <ChatTranscript log={voice.log} pending={voice.state === "Processing"}
+        onPrompt={compact ? undefined : text => { type(text); requestAnimationFrame(() => document.querySelector<HTMLTextAreaElement>(".assistant-chat-panel textarea")?.focus()); }}>
         {conversationActions}
       </ChatTranscript>
       <div className="chat-status">
@@ -1858,8 +1861,8 @@ function App() {
         {voice.latency !== null && <small>Last transcription: {voice.latency} ms</small>}
       </div>
       <div className="chat-composer">
-        {voice.dictationControls}
         {ask(compact)}
+        <div className="chat-composer-tools">{voice.dictationControls}{!compact && <small>Enter to send · Shift+Enter for a new line</small>}</div>
       </div>
     </div>
   );
@@ -2206,25 +2209,39 @@ function App() {
               </>
             )}
             {page === 5 && (
-              <div className="panel stack">
-                <p>
-                  {moodDescription()}.{" "}
-                  {mode === "Change"
-                    ? "Recommendations target " + goal + "."
-                    : "New recommendations use the latest available mood."}
-                </p>
-                <p>
-                  {p.wake
-                    ? `Local microphone stays active until stopped or the tab closes. Say “${p.wakePhrase}” followed by your command, or say the phrase, wait for ${p.wakeChime ? "the chime" : "the Awake indicator"}, then speak within 8 seconds. Only enable it when everyone nearby agrees. Audio stays on this PC.`
-                    : "Tap Listen for one command. Browser speech recognition may send audio to your browser provider."}
-                </p>
-                {prep.controls}
-                {p.voiceSignal && <small>{p.wake && p.wakeEngine === "whisper"
-                  ? "Voice checks on. Say “check my tone” after the wake cue."
-                  : "Voice checks require offline wake mode with Faster Whisper."}</small>}
-                <small>Dictate, review the recognized text, then send. Stop wake listening first.</small>
-                {chatConversation(false)}
-                <button onClick={() => openSettings("Voice & AI")}>Voice settings</button>
+              <div className="assistant-layout">
+                <section className="panel assistant-chat-panel" aria-label="Assistant conversation">
+                  {chatConversation(false)}
+                </section>
+                <aside className="assistant-session stack" aria-label="Assistant session details">
+                  <section className="panel stack assistant-context">
+                    <h2>Mood context</h2>
+                    <h3>{current.name}</h3>
+                    <small>{moodDescription()}. {mode === "Change" ? "Recommendations target " + goal + "." : "New recommendations use the latest available mood."}</small>
+                    <button onClick={() => nav(1)}><ScanFace /> Live monitor</button>
+                  </section>
+                  <section className="panel stack assistant-context">
+                    <h2>Voice & AI</h2>
+                    <div className="session-detail"><span>Q&A engine</span><strong>{chatMode === "local" ? "Local AI" : chatMode === "hosted" ? "Hosted AI" : chatMode === "auto" ? "Automatic" : "Basic"}</strong></div>
+                    <div className="session-detail"><span>Wake phrase</span><strong>{p.wake ? p.wakePhrase : "Off"}</strong></div>
+                    <div className="session-detail"><span>Spoken answers</span><strong>{p.speak ? p.ttsEngine === "kokoro" ? "Kokoro" : "Browser voice" : "Off"}</strong></div>
+                    {p.voiceSignal && <small>{p.wake && p.wakeEngine === "whisper"
+                      ? "Voice checks on. Say “check my tone” after the wake cue."
+                      : "Voice checks require offline wake mode with Faster Whisper."}</small>}
+                    <button onClick={() => openSettings("Voice & AI")}>Voice settings</button>
+                    <details className="assistant-help">
+                      <summary>Listening and dictation</summary>
+                      <p>{p.wake
+                        ? `Local microphone stays active until stopped or the tab closes. Say “${p.wakePhrase}” followed by your command, or say the phrase, wait for ${p.wakeChime ? "the chime" : "the Awake indicator"}, then speak within 8 seconds. Only enable it when everyone nearby agrees. Audio stays on this PC.`
+                        : "Tap Listen for one command. Browser speech recognition may send audio to your browser provider."}</p>
+                      <p>Dictate, review the recognized text, then send. Stop wake listening first.</p>
+                    </details>
+                  </section>
+                  <section className="panel stack assistant-context assistant-preparation">
+                    <h2>Model preparation</h2>
+                    {prep.controls}
+                  </section>
+                </aside>
               </div>
             )}
             {page === 10 && <FunMode mood={current.name} beforePlay={voice.stop} />}
@@ -2355,7 +2372,7 @@ function App() {
             <>
               {chatPopup && (
                 <FloatingChat position={chatPosition} onPosition={setChatPosition}
-                  onClose={closeChat} onExpand={() => nav(5)}>
+                  onClose={closeChat} onExpand={() => {setChatPopup(false); nav(5);}}>
                   {chatConversation(true)}
                 </FloatingChat>
               )}
@@ -2369,7 +2386,7 @@ function App() {
                   aria-label={chatPopup ? "Close assistant chat" : "Open assistant chat"}
                   onClick={() => setChatPopup(open => !open)}>
                   <MessageCircle /> {chatPopup ? "Close chat" : "Assistant chat"}
-                  {voice.on && <span className="chat-mic-dot" aria-label="Microphone active" />}
+                  {voice.on && <span className="chat-mic-dot" aria-label="Voice session active" />}
                 </button>
               </div>
             </>
