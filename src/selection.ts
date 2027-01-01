@@ -35,3 +35,18 @@ export function choicePrompt(titles: string[], kind: "music" | "screen" | "activ
     "? Say the number or title."
   );
 }
+
+// Recognize natural follow-ups before generic Q&A. "Pics" is ambiguous
+// outside a current/recent recommendation selection; never globally correct it.
+export function wantsMorePicks(input: string, hasPicks: boolean): boolean {
+  const q = input.toLowerCase().replace(/’/g, "'").trim()
+    .replace(/[.!? ]+$/, "").replace(/\s+/g, " ");
+  const prefix = /^(?:(?:can|could|would|will) you\s+|(?:can|could|may) i\s+|do you have\s+|i(?:'d like| would like| want)\s+)?(?:please\s+)?(?:give me\s+|show me\s+|find me\s+|get\s+|offer\s+|suggest\s+|recommend\s+)?(?:some\s+|any\s+)?/;
+  const request = q.replace(prefix, "").replace(/ please$/, "");
+  const noun = "(?:picks|recommendations|options|suggestions|ones|one" + (hasPicks ? "|pics|pic" : "") + ")";
+  if (new RegExp("^(?:more|another|different|new|other)(?: " + noun + ")?$").test(request))
+    return true;
+  if (/^(?:try again|refresh)(?: (?:picks|recommendations|options|suggestions))?$/.test(request))
+    return true;
+  return hasPicks && /^(?:something different|anything else|what else(?: do you have)?|another set)$/.test(request);
+}

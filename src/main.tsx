@@ -50,7 +50,7 @@ import {
   nextDiscoveryPage,
   type DiscoveryState,
 } from "./onlineState.ts";
-import { choiceIndex, choicePrompt } from "./selection.ts";
+import { choiceIndex, choicePrompt, wantsMorePicks } from "./selection.ts";
 import { chatPayload, resolveChatMode, type ChatTurn } from "./chatMode.ts";
 import { FoodSuggestions } from "./FoodSuggestions.tsx";
 import { FunMode } from "./FunMode.tsx";
@@ -493,14 +493,14 @@ function App() {
       clearChoices();
       return respond("Selection cancelled.");
     }
-    if (!reported && /^(?:please )?(?:more|another|different|new|try again|show me more|give me more|refresh)(?: (?:picks|recommendations|options|suggestions|ones|one))?(?: please)?[.!? ]*$/.test(q.trim())) {
+    if (!reported && wantsMorePicks(input, !!(choices.length || selectedChoice))) {
       const previous = choices[0] || selectedChoice;
       const kind = previous?.kind === "music" || (previous?.kind === "offline" && previous.item.kind === "Music")
         ? "music" : previous?.kind === "screen" || (previous?.kind === "offline" && screen(previous.item))
           ? "movies" : previous?.kind === "offline" && previous.item.kind === "Activities"
             ? "activities" : page === 2 ? "movies" : page === 3 ? "music" : page === 4 ? "activities" : "";
       if (!kind) return respond("Would you like new movie, music, or activity picks?");
-      q = previousRequest.current || "recommend " + kind;
+      q = (previous && previousRequest.current) || "recommend " + kind;
     }
     if (!reported && choices.length) {
       const index = choiceIndex(
