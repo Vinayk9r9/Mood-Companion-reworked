@@ -404,6 +404,7 @@ export const defaults = {
   region: "IN",
   city: "",
   light: false,
+  adaptiveGradients: true,
   history: false,
   foodSuggestions: false,
   textSignal: false,

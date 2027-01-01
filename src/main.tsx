@@ -28,7 +28,6 @@ import {
   filters,
   items,
   rank,
-  colors,
   moods,
   currentMood,
   type Pref,
@@ -66,6 +65,7 @@ import { parseMoodReport, appendMood, activityPicks } from "./moodHistory.ts";
 import { actionCommand, actionLabel, actionPage, isActionCancellation, isActionConfirmation,
   parseAssistantAction, type AssistantAction } from "./assistantActions.ts";
 import { moodQuestion, menuNavigation, menuQuestion } from "./appQuestions.ts";
+import { appearancePalette } from "./appearance.ts";
 import "./style.css";
 const pages = [
   "Home",
@@ -1388,6 +1388,11 @@ function App() {
   );
   const preferences = (
     <div className="panel stack">
+      <h2 className="appearance-heading">Appearance</h2>
+      {toggle("light", "Light theme")}
+      {toggle("adaptiveGradients", "Adapt gradients to recommendation mood")}
+      <p className="appearance-note">Keep a fixed lavender palette, or let the colors follow your held mood selection. Camera and recommendation settings are unchanged.</p>
+      <h2 className="appearance-heading">Content preferences</h2>
       {field("name", "First name or nickname")}
       {field("genres", "Favourite genres · comma separated")}
       {field("language", "Preferred languages")}
@@ -1821,12 +1826,11 @@ function App() {
   const list = ranked.filter((i) =>
     page === 2 ? screen(i) : i.kind === pages[page],
   );
+  const palette = appearancePalette(mood, p.adaptiveGradients);
   return (
     <div
       className={p.light ? "app light" : "app"}
-      style={
-        { "--accent": colors[mood as keyof typeof colors] } as CSSProperties
-      }
+      style={{ "--accent": palette.accent, "--ambient-secondary": palette.secondary } as CSSProperties}
     >
       {!p.ready ? (
         <main className="welcome">

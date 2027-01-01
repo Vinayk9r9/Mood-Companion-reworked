@@ -2,35 +2,64 @@
   box-sizing: border-box;
 }
 body {
+  margin: 0;
   font:
     15px/1.5 system-ui,
     sans-serif;
+}
+/* Shared atmospheric palette; the held mood changes it, not live frames. */
+@property --accent {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: #beb6ff;
+}
+@property --ambient-secondary {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: #7772af;
 }
 .app {
   --base: #101117;
   --surface: #1b1d26;
   --muted: #b2b4c4;
   --ink: #f7f6fd;
-  --line: #ffffff17;
+  --line: #ffffff23;
   --accent: #beb6ff;
+  --ambient-secondary: #7772af;
+  --focus: var(--accent);
+  --accent-ink: var(--accent);
+  --ambient-strength: 19%;
+  --surface-tint: 6%;
+  --action-fill: linear-gradient(125deg, var(--accent), color-mix(in srgb, var(--accent) 76%, white));
   background:
-    radial-gradient(
-      ellipse at 78% -15%,
-      color-mix(in srgb, var(--accent) 15%, transparent),
-      transparent 58vh
-    ),
+    radial-gradient(ellipse 64rem 37rem at 82% 0%, color-mix(in srgb, var(--accent) var(--ambient-strength), transparent), transparent 78%),
+    radial-gradient(ellipse 52rem 34rem at 21% 23rem, color-mix(in srgb, var(--ambient-secondary) 13%, transparent), transparent 76%),
     var(--base);
   color: var(--ink);
   min-height: 100vh;
   color-scheme: dark;
+  transition: --accent 650ms ease-out, --ambient-secondary 650ms ease-out;
+  scrollbar-color: color-mix(in srgb, var(--muted) 55%, var(--surface)) var(--base);
 }
 .light {
   --base: #f4f4fa;
-  --surface: white;
+  --surface: #ffffff;
   --ink: #181820;
   --muted: #55566b;
-  --line: #20203020;
+  --line: #20203027;
+  --focus: #4d4788;
+  --accent-ink: #4d4788;
+  --ambient-strength: 38%;
+  --surface-tint: 7%;
   color-scheme: light;
+}
+.app :is(button, a, input, select, textarea, summary):focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 3px;
+}
+.app ::selection {
+  color: #141521;
+  background: var(--accent);
 }
 button,
 input,
@@ -87,7 +116,7 @@ svg {
 }
 strong svg,
 .welcome svg {
-  color: var(--accent);
+  color: var(--accent-ink);
   width: 29px;
   height: 32px;
 }
@@ -98,14 +127,14 @@ strong svg,
 .primary:hover:not(:disabled),
 button[aria-pressed="true"],
 .active {
-  background: var(--accent);
+  background: var(--action-fill);
   color: #141521;
 }
 aside {
   position: fixed;
   width: 228px;
   height: 100vh;
-  background: var(--base);
+  background: linear-gradient(160deg, color-mix(in srgb, var(--ambient-secondary) 10%, var(--base)), var(--base) 58%);
   border-right: 1px solid var(--line);
   padding: 28px 15px;
   overflow: auto;
@@ -129,7 +158,8 @@ nav button {
 }
 nav button[aria-current] {
   color: var(--ink);
-  background: color-mix(in srgb, var(--accent) 19%, transparent);
+  background: linear-gradient(110deg, color-mix(in srgb, var(--accent) 22%, var(--base)), color-mix(in srgb, var(--ambient-secondary) 12%, var(--base)));
+  border-color: color-mix(in srgb, var(--accent) 24%, var(--line));
 }
 main {
   margin-left: 228px;
@@ -229,9 +259,9 @@ input[type="number"] {
 .panel,
 article,
 .hero {
-  background: var(--surface);
+  background: linear-gradient(145deg, color-mix(in srgb, var(--accent) var(--surface-tint), var(--surface)), var(--surface) 62%);
   border: 1px solid var(--line);
-  border-radius: 22px;
+  border-radius: 16px;
   overflow: hidden;
 }
 .panel {
@@ -620,7 +650,8 @@ form textarea {
 .chat-messages { display: flex; flex-direction: column; gap: 10px; }
 .chat-bubble { max-width: 91%; padding: 10px 12px; border-radius: 13px; overflow-wrap: anywhere; }
 .chat-bubble p { margin: 0; white-space: pre-wrap; line-height: 1.5; }
-.chat-user { align-self: flex-end; background: color-mix(in srgb, var(--accent) 22%, var(--surface)); }
+.chat-user { align-self: flex-end; background: linear-gradient(135deg, color-mix(in srgb, var(--accent) 22%, var(--surface)), color-mix(in srgb, var(--ambient-secondary) 15%, var(--surface))); }
+.chat-bubble p { color: var(--ink); }
 .chat-reply { align-self: flex-start; background: var(--surface); border: 1px solid var(--line); }
 .chat-empty, .chat-pending { color: var(--muted); margin: 8px; }
 .chat-status { display: flex; flex-direction: column; gap: 2px; }
@@ -639,7 +670,7 @@ form textarea {
 .chat-compact .chat-transcript { flex: 1 1 auto; max-height: none; min-height: 48px; padding: 6px; border-radius: 10px; }
 .chat-compact .chat-composer { flex: 0 0 auto; gap: 6px; padding-top: 6px; position: relative; z-index: 1; }
 .chat-compact .chat-composer textarea { background: var(--base); color: var(--ink); min-height: 44px; max-height: 76px; resize: none; padding: 10px; font-size: 14px; cursor: text; pointer-events: auto; }
-.chat-composer textarea:focus { outline: 2px solid var(--accent); outline-offset: -2px; }
+.chat-composer textarea:focus { outline: 2px solid var(--focus); outline-offset: -2px; }
 .chat-composer textarea::placeholder { color: var(--muted); opacity: 1; }
 .chat-compact .chat-composer form button { padding: 8px 10px; min-height: 44px; }
 .chat-compact .chat-status { max-height: 42px; overflow: auto; flex-shrink: 0; }
@@ -663,4 +694,15 @@ form textarea {
   .chat-popup { overflow-y: auto; }
   .chat-compact { overflow: visible; min-height: 210px; }
   .chat-compact .chat-status { max-height: 26px; }
+}
+
+/* Keep the draggable popup's geometry and composer unchanged. */
+.chat-popup {
+  background: linear-gradient(155deg, color-mix(in srgb, var(--accent) 9%, var(--surface)), var(--surface) 70%);
+  border-color: color-mix(in srgb, var(--accent) 20%, var(--line));
+}
+.appearance-heading { margin: 4px 0 10px; }
+.appearance-note { margin: 0 0 20px; max-width: 68ch; }
+@media (prefers-reduced-motion: reduce) {
+  .app { transition: none; }
 }
