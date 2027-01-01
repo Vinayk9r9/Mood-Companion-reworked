@@ -59,6 +59,8 @@ import { SignalSetup, ReviewPanel } from "./SignalReview.tsx";
 import { quickReply } from "./quickReply.ts";
 import { ModelPrep } from "./ModelPrep.tsx";
 import { parseMoodReport, appendMood, activityPicks } from "./moodHistory.ts";
+import { actionCommand, actionLabel, actionPage, isActionCancellation, isActionConfirmation,
+  parseAssistantAction, type AssistantAction } from "./assistantActions.ts";
 import "./style.css";
 const pages = [
   "Home",
@@ -147,7 +149,11 @@ function App() {
   const pendingSave = useRef<Choice | null>(null);
   const [choices, setChoices] = useState<Choice[]>([]);
   const [selectedChoice, setSelectedChoice] = useState<Choice | null>(null);
+  const [proposedAction, setProposedAction] = useState<{
+    action: AssistantAction; label: string; expiresAt: number; choices: Choice[];
+  } | null>(null);
   function clearChoices() {
+    setProposedAction(null);
     setChoices([]);
     setSelectedChoice(null);
     pendingSave.current = null;
@@ -220,6 +226,7 @@ function App() {
       part.chatMode !== undefined ||
       part.hostedConsent !== undefined
     ) {
+      setProposedAction(null);
       conversation.current = [];
       hostedConversation.current = [];
       setChatSource("");
@@ -302,6 +309,7 @@ function App() {
     };
   }, [p.online, p.region, p.ready, page === 7]);
   function nav(n: number) {
+    setProposedAction(null);
     go(n);
     filter(filters);
     window.scrollTo(0, 0);
@@ -382,13 +390,35 @@ function App() {
     if (lastDiscoveryKey.current !== key)
       void loadOnline("all", "", target, f.minutes);
   }, [p.ready, p.online, p.region, target, mode, f.minutes, page, reconnect]);
-  async function command(input: string, signal: AbortSignal, tone?: Signal) {
+  async function command(input: string, signal: AbortSignal, tone?: Signal, allowActions = true): Promise<string> {
     setReview(null);
     let q = input.toLowerCase();
     setChatSource("");
     function respond(s: string) {
       answer(s);
       return s;
+    }
+    // A proposal expires, is cleared by any new command, and can only run
+    // following explicit confirmation in the current local session.
+    const pending = proposedAction;
+    setProposedAction(null);
+    if (isActionCancellation(input)) return respond("Suggested action cancelled.");
+    if (isActionConfirmation(input)) {
+      if (signal.aborted) return "";
+      if (!pending || pending.expiresAt <= Date.now() || chatMode !== "local")
+        return respond("There is no current app action to confirm.");
+      const action = pending.action;
+      if (action.kind === "navigate") {
+        nav(actionPage(action));
+        return respond(pending.label + " — done.");
+      }
+      if (action.kind === "set_mood") {
+        confirmMood(action.value, "Self-report");
+        return respond("Selected mood: " + action.value + ". New recommendations use your selection.");
+      }
+      if (action.kind === "select" && pending.choices !== choices)
+        return respond("The recommendations changed. Choose from the current list.");
+      return command(actionCommand(action), signal, undefined, false);
     }
     if (/stop listening/.test(q)) {
       voice.stop();
@@ -588,7 +618,7 @@ function App() {
       setChatSource("Built-in reply · no model request");
       return respond(quick);
     }
-    async function generalAnswer() {
+    async function generalAnswer(propose = false) {
       if (chatMode === "basic")
         return respond(
           "General questions need optional AI. Choose Local, Hosted or Automatic under Privacy. Built-in commands still work.",
@@ -602,13 +632,16 @@ function App() {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify(
-            chatPayload(
-              chatMode,
-              p.hostedConsent,
-              input,
-              conversation.current,
-              hostedConversation.current,
-            ),
+            {
+              ...chatPayload(
+                chatMode,
+                p.hostedConsent,
+                input,
+                conversation.current,
+                hostedConversation.current,
+              ),
+              allow_actions: propose && allowActions && chatMode === "local",
+            },
           ),
           signal: AbortSignal.any([signal, AbortSignal.timeout(85000)]),
         });
@@ -626,6 +659,17 @@ function App() {
           (data.source !== "local" && data.source !== "hosted")
         )
           throw Error("Invalid response");
+        if (data.action !== undefined) {
+          if (data.source !== "local" || chatMode !== "local" || !propose || !allowActions)
+            throw Error("Unexpected action");
+          const action = parseAssistantAction(data.action);
+          if (!action) throw Error("Invalid action");
+          const label = actionLabel(action, choices.map(option => option.title));
+          if (!label) return respond("There is no matching recommendation to select.");
+          setProposedAction({ action, label, choices, expiresAt: Date.now() + 60_000 });
+          setChatSource("Local AI · suggested app action");
+          return respond(label + "? Say confirm action or use the confirmation button.");
+        }
         if (data.source === "local") {
           conversation.current = [
             ...conversation.current.slice(-6),
@@ -736,7 +780,7 @@ function App() {
           ? 2
           : 0;
     let minutes = Number(q.match(/(\d+)\s*min/)?.[1] || 0);
-    if (!pageId && !minutes && !wantsRecommendation) return generalAnswer();
+    if (!pageId && !minutes && !wantsRecommendation) return generalAnswer(true);
     let next = {
       ...filters,
       minutes,
@@ -950,6 +994,7 @@ function App() {
   useEffect(() => {
     function off() {
       if (document.hidden) {
+        setProposedAction(null);
         enable(false);
         voice.stopBrowser();
       }
@@ -1089,12 +1134,14 @@ function App() {
       {chatMode !== "basic" && (
         <>
           <p>
-            AI cannot perform app actions or verify current facts. Responses may
-            be inaccurate.
+            AI responses may be inaccurate. Local Qwen3 Instruct can suggest
+            limited app actions; you must confirm them before they run.
+            Hosted AI cannot control the app.
           </p>
           <button
             onClick={() => {
               voice.stop();
+              setProposedAction(null);
               conversation.current = [];
               hostedConversation.current = [];
               setChatSource("");
@@ -1733,6 +1780,16 @@ function App() {
             )}
             {review && <ReviewPanel review={review} dismiss={()=>setReview(null)}
               accept={mood=>void voice.send("use " + mood)} />}
+            {proposedAction && proposedAction.expiresAt > now && (
+              <section className="panel stack" aria-label="Suggested app action">
+                <strong>{proposedAction.label}?</strong>
+                <div className="row">
+                  <button onClick={() => void voice.send("confirm action")}>Confirm action</button>
+                  <button onClick={() => void voice.send("cancel action")}>Cancel action</button>
+                </div>
+                <small>Expires after one minute or a new command.</small>
+              </section>
+            )}
             {!!choices.length && (
               <section className="panel stack">
                 <h2>Choose a recommendation</h2>

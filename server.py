@@ -267,6 +267,7 @@ class ChatRequest(BaseModel):
     hosted_history: list[ChatTurn] = Field(default_factory=list, max_length=8)
     mode: Literal["local", "hosted", "auto", "basic"] = "local"
     hosted_consent: bool = False
+    allow_actions: bool = False
 
 
 @app.get("/api/chat/status")
@@ -314,11 +315,16 @@ async def local_chat(request: Request, body: ChatRequest):
     if body.mode in ("local", "auto"):
         can_fallback = body.mode == "auto" and body.hosted_consent and hosted_config() is not None
         try:
-            answer = await while_connected(request, asyncio.wait_for(
-                chat_answer(body.question, body.history), 12 if can_fallback else 35))
-            return {"answer": answer.answer, "source": "local", "model": answer.model,
-                    "elapsed_ms": round((time.perf_counter() - started) * 1000),
-                    "timing": answer.timing}
+            operation = (chat_answer(body.question, body.history, allow_actions=True)
+                         if body.mode == "local" and body.allow_actions
+                         else chat_answer(body.question, body.history))
+            answer = await while_connected(request, asyncio.wait_for(operation, 12 if can_fallback else 35))
+            result = {"answer": answer.answer, "source": "local", "model": answer.model,
+                      "elapsed_ms": round((time.perf_counter() - started) * 1000),
+                      "timing": answer.timing}
+            if body.mode == "local" and body.allow_actions and answer.action is not None:
+                result["action"] = answer.action
+            return result
         except (httpx.HTTPError, ValueError, TimeoutError) as exc:
             if not can_fallback:
                 if isinstance(exc, (TimeoutError, httpx.TimeoutException)):

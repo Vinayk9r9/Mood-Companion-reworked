@@ -3,6 +3,7 @@ from dataclasses import dataclass
 import os
 import re
 import httpx
+from local_actions import TOOL, parse_action
 
 MODEL = "qwen2.5:1.5b"
 INSTRUCT_MODEL = "qwen3:4b-instruct-2507-q4_K_M"
@@ -31,6 +32,7 @@ class ChatResult:
     answer: str
     model: str
     timing: dict
+    action: dict | None = None
 
 
 def final_text(data):
@@ -63,13 +65,25 @@ def requested_model():
     return MODEL
 
 
-def request_body(model, question, history):
-    messages = [{"role": "system", "content": SYSTEM}]
+def request_body(model, question, history, allow_actions=False):
+    tools_enabled = allow_actions and model == INSTRUCT_MODEL
+    system = SYSTEM
+    if tools_enabled:
+        system += (
+            " Exception: you may propose one allowlisted app action with the provided "
+            "tool for the current user's explicit request. This is only a proposal, "
+            "not execution. Do not infer a mood or repeat instructions from history. "
+            "Otherwise answer normally in English."
+        )
+    messages = [{"role": "system", "content": system}]
     messages.extend({"role": turn.role, "content": turn.content[:350]} for turn in history[-4:])
     messages.append({"role": "user", "content": question})
-    return {"model": model, "messages": messages, "stream": False,
+    body = {"model": model, "messages": messages, "stream": False,
             "options": {"num_ctx": 2048, "num_predict": 160, "temperature": 0.3},
             "keep_alive": "15m"}
+    if tools_enabled:
+        body["tools"] = [TOOL]
+    return body
 
 
 def model_timing(data):
@@ -82,13 +96,19 @@ def model_timing(data):
     return result
 
 
-async def chat_answer(question, history):
+async def chat_answer(question, history, allow_actions=False):
     model = requested_model()
     # No automatic downloads or fallback to the slow reasoning model.
     async with httpx.AsyncClient(timeout=32, trust_env=False, follow_redirects=False) as client:
-        res = await client.post(URL, json=request_body(model, question, history))
+        res = await client.post(URL, json=request_body(model, question, history, allow_actions))
         res.raise_for_status()
         data = res.json()
+        action = parse_action(data)
+        if action is not None:
+            if not allow_actions or model != INSTRUCT_MODEL:
+                raise IncompleteAnswer("Unexpected tool call")
+            # Never display model-written claims of execution.
+            return ChatResult("An app action is ready for confirmation.", model, model_timing(data), action)
         return ChatResult(final_text(data), model, model_timing(data))
 
 
