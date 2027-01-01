@@ -78,3 +78,9 @@ def predict(frame, engine="mobilefacenet", compare=False):
             except ValueError as exc:
                 result["comparison_error"] = str(exc)
         return result
+
+
+def warm_expression():
+    """Warm the optional local model on synthetic pixels, never a camera."""
+    with lock:
+        efficientnet_scores(np.full((112, 112, 3), 128, dtype=np.uint8))

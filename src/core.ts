@@ -410,6 +410,8 @@ export const defaults = {
   voiceSignal: false,
   online: false,
   wake: false,
+  launchVoice: false,
+  prepareOnLaunch: true,
   wakePhrase: "Hey Mood Companion",
   wakeSensitivity: "balanced",
   wakeEngine: "whisper",

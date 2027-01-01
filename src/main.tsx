@@ -21,6 +21,8 @@ import {
   Sun,
   Moon,
   Smile,
+  MessageCircle,
+  X,
 } from "lucide-react";
 import {
   defaults,
@@ -57,7 +59,8 @@ import { FunMode } from "./FunMode.tsx";
 import { fuse, personalClause, classifyClause, type Signal, type SignalReview } from "./signals.ts";
 import { SignalSetup, ReviewPanel } from "./SignalReview.tsx";
 import { quickReply } from "./quickReply.ts";
-import { ModelPrep } from "./ModelPrep.tsx";
+import { useModelPreparation } from "./ModelPrep.tsx";
+import { ChatTranscript } from "./ChatTranscript.tsx";
 import { parseMoodReport, appendMood, activityPicks } from "./moodHistory.ts";
 import { actionCommand, actionLabel, actionPage, isActionCancellation, isActionConfirmation,
   parseAssistantAction, type AssistantAction } from "./assistantActions.ts";
@@ -122,6 +125,7 @@ function App() {
     [query, type] = useState(""),
     [reply, answer] = useState(""),
     [track, pick] = useState("");
+  const [chatPopup, setChatPopup] = useState(false);
   const [review, setReview] = useState<SignalReview | null>(null);
   const moodRevision = useRef(0);
   const previousRequest = useRef("");
@@ -1020,6 +1024,25 @@ function App() {
   const voice = useVoice(p, command, (text) =>
     type((old) => (old.trim() ? old.trimEnd() + " " + text : text)),
   );
+  const prep = useModelPreparation({
+    ready: p.ready, automatic: p.prepareOnLaunch,
+    local: chatMode === "local" || chatMode === "auto",
+    neural: p.speak && p.ttsEngine === "kokoro",
+    whisper: p.wake && p.wakeEngine === "whisper",
+    voice: p.ttsVoice, speed: p.ttsSpeed,
+    busy: camera || voice.on || voice.state.startsWith("Speaking") || voice.state === "Processing",
+  });
+  useEffect(() => {
+    if (prep.startupDone && !prep.startupCancelled) voice.startOnLaunch();
+  }, [prep.startupDone, prep.startupCancelled]);
+  useEffect(() => {
+    if (!chatPopup) return;
+    function escape(event: KeyboardEvent) {
+      if (event.key === "Escape") setChatPopup(false);
+    }
+    window.addEventListener("keydown", escape);
+    return () => window.removeEventListener("keydown", escape);
+  }, [chatPopup]);
   useEffect(() => {
     function off() {
       if (document.hidden) {
@@ -1078,7 +1101,7 @@ function App() {
               voice.clearTest();
             }
             if (key === "textSignal" || key === "voiceSignal") setReview(null);
-            pref({ [key]: !p[key] });
+            pref({ [key]: !p[key], ...(key === "wake" && p.wake ? {launchVoice: false} : {}) });
           }}
         />
         {label}
@@ -1106,6 +1129,18 @@ function App() {
       </p>
       {toggle("light", "Light theme")}
       {toggle("wake", "Use offline continuous wake-phrase mode")}
+      {toggle("prepareOnLaunch", "Prepare installed models automatically on launch")}
+      <label className="check">
+        <input type="checkbox" checked={p.launchVoice && p.wake} disabled={!p.wake}
+          onChange={event => {
+            voice.stop();
+            pref({launchVoice: event.target.checked});
+          }} />
+        Start local voice assistant when the app opens
+      </label>
+      <small>Off by default. Opt in only when everyone nearby agrees to the local microphone session.
+        Starts on the next app opening, after preparation. Stop voice is available on every page.
+        Browser audio may need a click before the first spoken reply or chime.</small>
       {field("wakePhrase", "Wake phrase (2–8 English words)")}
       {toggle("wakeChime", "Play a chime when the assistant wakes")}
       {toggle("followup", "Allow hands-free follow-up replies")}
@@ -1664,6 +1699,108 @@ function App() {
       <button disabled={voice.dictating}>Send</button>
     </form>
   );
+  const conversationActions = (
+    <>
+            {review && <ReviewPanel review={review} dismiss={()=>setReview(null)}
+              accept={mood=>void voice.send("use " + mood)} />}
+            {proposedAction && proposedAction.expiresAt > now && (
+              <section className="panel stack" aria-label="Suggested app action">
+                <strong>{proposedAction.label}?</strong>
+                <div className="row">
+                  <button onClick={() => void voice.send("confirm action")}>Confirm action</button>
+                  <button onClick={() => void voice.send("cancel action")}>Cancel action</button>
+                </div>
+                <small>Expires after one minute or a new command.</small>
+              </section>
+            )}
+            {!!choices.length && (
+              <section className="panel stack">
+                <h2>Choose a recommendation</h2>
+                <div className="row">
+                  {choices.map((option, index) => (
+                    <button
+                      key={index}
+                      onClick={() => voice.send("number " + (index + 1))}
+                    >
+                      {index + 1}. {option.title}
+                      {option.kind === "music"
+                        ? " · " + option.item.artist
+                        : ""}
+                    </button>
+                  ))}
+                  <button onClick={clearChoices}>Cancel</button>
+                </div>
+                {p.wake && (
+                  <small>
+                    {p.followup && voice.on
+                      ? "Reply during the follow-up window with a number or title."
+                      : "Say your wake phrase, then the number or title."}
+                  </small>
+                )}
+              </section>
+            )}
+            {selectedChoice && selectedChoice.kind !== "offline" && (
+              <section className="panel stack">
+                <h2>{selectedChoice.title}</h2>
+                <div className="row">
+                  {selectedChoice.kind === "music" ? (
+                    <>
+                      <a
+                        href={selectedChoice.item.apple}
+                        target="_blank"
+                        rel="noreferrer"
+                      >
+                        Open on Apple Music
+                      </a>
+                      {selectedChoice.item.youtube && (
+                        <a
+                          href={selectedChoice.item.youtube}
+                          target="_blank"
+                          rel="noreferrer"
+                        >
+                          Open YouTube match
+                        </a>
+                      )}
+                    </>
+                  ) : (
+                    <a
+                      href={
+                        selectedChoice.item.watch || selectedChoice.item.tmdb
+                      }
+                      target="_blank"
+                      rel="noreferrer"
+                    >
+                      {selectedChoice.item.watch
+                        ? "Open watch listings"
+                        : "Open TMDB details"}
+                    </a>
+                  )}
+                  <button onClick={() => setSelectedChoice(null)}>
+                    Dismiss
+                  </button>
+                </div>
+              </section>
+            )}
+
+    </>
+  );
+  const chatConversation = (compact: boolean) => (
+    <div className={"chat-conversation" + (compact ? " chat-compact" : "")}>
+      {voice.controls}
+      <ChatTranscript log={voice.log} pending={voice.state === "Processing"}>
+        {conversationActions}
+      </ChatTranscript>
+      <div className="chat-status">
+        {chatSource && <small role="status">{chatSource}</small>}
+        {voice.ttsNote && <small role="status">{voice.ttsNote}</small>}
+        {voice.latency !== null && <small>Last transcription: {voice.latency} ms</small>}
+      </div>
+      <div className="chat-composer">
+        {voice.dictationControls}
+        {ask}
+      </div>
+    </div>
+  );
   const list = ranked.filter((i) =>
     page === 2 ? screen(i) : i.kind === pages[page],
   );
@@ -1763,6 +1900,19 @@ function App() {
                 </button>
               </div>
             </header>
+            {page !== 5 && prep.preparing && (
+              <div className="row launch-status" role="status">
+                <small>Preparing {prep.preparingLabel}…</small>
+                <button onClick={prep.cancel}>Cancel preparation</button>
+              </div>
+            )}
+            {page !== 5 && !prep.preparing && prep.messages.length > 0 && (
+              <details className="launch-status">
+                <summary>Model preparation results</summary>
+                {prep.messages.map((message, i) => <small key={i} style={{display: "block"}}>{message}</small>)}
+              </details>
+            )}
+
             <p>
               {date.toLocaleString(undefined, {
                 weekday: "long",
@@ -1800,94 +1950,14 @@ function App() {
                       : "Recommendations are not mood-filtered."}
               </p>
             )}
-            {reply && page !== 5 && <p role="status">{reply}</p>}
-            {reply && page !== 5 && chatSource && (
+            {reply && page !== 5 && !chatPopup && <p role="status">{reply}</p>}
+            {reply && page !== 5 && !chatPopup && chatSource && (
               <small role="status">{chatSource}</small>
             )}
-            {reply && page !== 5 && voice.ttsNote && (
+            {reply && page !== 5 && !chatPopup && voice.ttsNote && (
               <small role="status">{voice.ttsNote}</small>
             )}
-            {review && <ReviewPanel review={review} dismiss={()=>setReview(null)}
-              accept={mood=>void voice.send("use " + mood)} />}
-            {proposedAction && proposedAction.expiresAt > now && (
-              <section className="panel stack" aria-label="Suggested app action">
-                <strong>{proposedAction.label}?</strong>
-                <div className="row">
-                  <button onClick={() => void voice.send("confirm action")}>Confirm action</button>
-                  <button onClick={() => void voice.send("cancel action")}>Cancel action</button>
-                </div>
-                <small>Expires after one minute or a new command.</small>
-              </section>
-            )}
-            {!!choices.length && (
-              <section className="panel stack">
-                <h2>Choose a recommendation</h2>
-                <div className="row">
-                  {choices.map((option, index) => (
-                    <button
-                      key={index}
-                      onClick={() => voice.send("number " + (index + 1))}
-                    >
-                      {index + 1}. {option.title}
-                      {option.kind === "music"
-                        ? " · " + option.item.artist
-                        : ""}
-                    </button>
-                  ))}
-                  <button onClick={clearChoices}>Cancel</button>
-                </div>
-                {p.wake && (
-                  <small>
-                    {p.followup && voice.on
-                      ? "Reply during the follow-up window with a number or title."
-                      : "Say your wake phrase, then the number or title."}
-                  </small>
-                )}
-              </section>
-            )}
-            {selectedChoice && selectedChoice.kind !== "offline" && (
-              <section className="panel stack">
-                <h2>{selectedChoice.title}</h2>
-                <div className="row">
-                  {selectedChoice.kind === "music" ? (
-                    <>
-                      <a
-                        href={selectedChoice.item.apple}
-                        target="_blank"
-                        rel="noreferrer"
-                      >
-                        Open on Apple Music
-                      </a>
-                      {selectedChoice.item.youtube && (
-                        <a
-                          href={selectedChoice.item.youtube}
-                          target="_blank"
-                          rel="noreferrer"
-                        >
-                          Open YouTube match
-                        </a>
-                      )}
-                    </>
-                  ) : (
-                    <a
-                      href={
-                        selectedChoice.item.watch || selectedChoice.item.tmdb
-                      }
-                      target="_blank"
-                      rel="noreferrer"
-                    >
-                      {selectedChoice.item.watch
-                        ? "Open watch listings"
-                        : "Open TMDB details"}
-                    </a>
-                  )}
-                  <button onClick={() => setSelectedChoice(null)}>
-                    Dismiss
-                  </button>
-                </div>
-              </section>
-            )}
-
+            {page !== 5 && !chatPopup && conversationActions}
             {page < 5 && notice && <p>{notice}</p>}
             <CameraPanel
               visible={page === 1 || (page === 0 && camera)}
@@ -2083,35 +2153,12 @@ function App() {
                     ? `Local microphone stays active until stopped or the tab closes. Say “${p.wakePhrase}” followed by your command, or say the phrase, wait for ${p.wakeChime ? "the chime" : "the Awake indicator"}, then speak within 8 seconds. Only enable it when everyone nearby agrees. Audio stays on this PC.`
                     : "Tap Listen for one command. Browser speech recognition may send audio to your browser provider."}
                 </p>
-                {voice.controls}
-                <ModelPrep
-                  local={chatMode === "local" || chatMode === "auto"}
-                  neural={p.speak && p.ttsEngine === "kokoro"}
-                  voice={p.ttsVoice}
-                  speed={p.ttsSpeed}
-                  busy={voice.on || voice.state.startsWith("Speaking") || voice.state === "Processing"}
-                />
+                {prep.controls}
                 {p.voiceSignal && <small>{p.wake && p.wakeEngine === "whisper"
                   ? "Voice checks on. Say “check my tone” after the wake cue."
                   : "Voice checks require offline wake mode with Faster Whisper."}</small>}
-                {chatSource && <small role="status">{chatSource}</small>}
-                {voice.ttsNote && <small role="status">{voice.ttsNote}</small>}
-                {voice.latency !== null && (
-                  <small>Last transcription: {voice.latency} ms</small>
-                )}
-                {voice.dictationControls}
-                <p>
-                  Dictate up to 30 seconds. A pause can finish automatically, or
-                  use Finish dictation. Review the text before sending. Stop
-                  wake listening first. Dictation stays on this PC; only enable
-                  it when nearby people agree.
-                </p>
-                {ask}
-                <div aria-live="polite">
-                  {voice.log.map((s, i) => (
-                    <p key={i}>{s}</p>
-                  ))}
-                </div>
+                <small>Dictate, review the recognized text, then send. Stop wake listening first.</small>
+                {chatConversation(false)}
                 <button onClick={() => nav(9)}>Voice settings</button>
               </div>
             )}
@@ -2239,6 +2286,33 @@ function App() {
               )}
             </footer>
           </main>
+          {page !== 5 && (
+            <>
+              {chatPopup && (
+                <section className="chat-popup panel" role="region" aria-label="Assistant popup">
+                  <div className="chat-popup-heading row">
+                    <span className="chat-popup-title"><MessageCircle size={20} /> Assistant</span>
+                    <button type="button" onClick={() => nav(5)}>Full assistant</button>
+                    <button type="button" aria-label="Close assistant popup" onClick={() => setChatPopup(false)}><X /></button>
+                  </div>
+                  {chatConversation(true)}
+                </section>
+              )}
+              <div className="chat-dock">
+                {voice.on && (
+                  <button className="active" onClick={voice.stop} aria-label="Stop microphone">
+                    <Mic /> Stop mic
+                  </button>
+                )}
+                <button className="chat-launcher primary" type="button" aria-expanded={chatPopup}
+                  aria-label={chatPopup ? "Close assistant chat" : "Open assistant chat"}
+                  onClick={() => setChatPopup(open => !open)}>
+                  <MessageCircle /> {chatPopup ? "Close chat" : "Assistant chat"}
+                  {voice.on && <span className="chat-mic-dot" aria-label="Microphone active" />}
+                </button>
+              </div>
+            </>
+          )}
         </>
       )}
     </div>

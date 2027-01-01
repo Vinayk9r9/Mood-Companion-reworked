@@ -8,8 +8,9 @@ from fastapi import FastAPI, Request, HTTPException, Query
 from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
 from starlette.middleware.trustedhost import TrustedHostMiddleware
-from vision import predict
+from vision import predict, warm_expression
 from local_voice import voice_socket
+from local_dictation import load_model, MODEL_PATH
 from local_signals import text_signal, installed
 from local_tts import synthesize, speech_chunks, SAMPLE_RATE
 from local_chat import chat_answer, IncompleteAnswer, warm_chat, requested_model
@@ -291,6 +292,26 @@ async def while_connected(request: Request, operation):
         if not task.done():
             task.cancel()
             await asyncio.gather(task, return_exceptions=True)
+
+
+@app.post("/api/expression/prepare")
+async def prepare_expression():
+    started = time.perf_counter()
+    try:
+        await run_in_threadpool(warm_expression)
+    except Exception as exc:
+        raise HTTPException(503, "EmotiEffLib unavailable. Check optional expression setup.") from exc
+    return {"elapsed_ms": round((time.perf_counter() - started) * 1000)}
+
+
+@app.post("/api/whisper/prepare")
+async def prepare_whisper():
+    started = time.perf_counter()
+    try:
+        await run_in_threadpool(load_model, os.environ.get("WHISPER_MODEL_PATH", str(MODEL_PATH)))
+    except Exception as exc:
+        raise HTTPException(503, "Faster Whisper unavailable. Check optional dictation setup.") from exc
+    return {"elapsed_ms": round((time.perf_counter() - started) * 1000)}
 
 
 @app.post("/api/chat/prepare")

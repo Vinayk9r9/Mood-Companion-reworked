@@ -4,6 +4,7 @@ import { playNeural, NeuralVoiceError } from "./NeuralVoice.ts";
 import type { Signal } from "./signals.ts";
 import { ExpressionBench } from "./ExpressionBench.tsx";
 import { Tracker, type Scores, type Pref } from "./core.ts";
+import { canAutoListen } from "./startup.ts";
 export function CameraPanel({
   active,
   setActive,
@@ -287,6 +288,8 @@ export function useVoice(
   const validWake =
     validPhrase(p.wakePhrase) &&
     (!p.wakeAlias.trim() || validPhrase(p.wakeAlias));
+  const manualActivity = useRef(false);
+  const launchOptInAtOpen = useRef(p.ready && p.wake && p.launchVoice);
   const latest = useRef(run),
     settings = useRef(p),
     insert = useRef(insertDictation);
@@ -295,6 +298,7 @@ export function useVoice(
   insert.current = insertDictation;
 
   function stop() {
+    manualActivity.current = true;
     pendingCommand.current?.abort();
     pendingCommand.current = null;
     pausedSocket.current = null;
@@ -347,6 +351,7 @@ export function useVoice(
   }
   async function send(q: string, local?: WebSocket, tone?: Signal) {
     if (!q.trim()) return;
+    manualActivity.current = true;
     // Typed commands stop an existing local mic session before speech.
     if (!local && socket.current) stop();
     if (
@@ -362,6 +367,7 @@ export function useVoice(
     const controller = new AbortController();
     pendingCommand.current = controller;
     pausedSocket.current = local || null;
+    setLog(l => [...l.slice(-99), "You · " + q]);
     let answer: string;
     try {
       answer = await latest.current(q, controller.signal, tone);
@@ -371,7 +377,7 @@ export function useVoice(
       if (controller.signal.aborted) return;
       answer = "The request failed. Please try again.";
     }
-    setLog((l) => [...l.slice(-98), "You · " + q, "Companion · " + answer]);
+    setLog((l) => [...l.slice(-99), "Companion · " + answer]);
     if (local && socket.current !== local) return;
     function done() {
       if (pendingCommand.current !== controller) return;
@@ -407,7 +413,7 @@ export function useVoice(
       const ctx = audioContext.current;
       if (config.ttsSmooth) status("Speaking · preparing smooth audio");
       try {
-        if (!ctx) throw new NeuralVoiceError(false);
+        if (!ctx || ctx.state !== "running") throw new NeuralVoiceError(false);
         let firstAudio: number | undefined;
         const playback = await playNeural(
           ctx,
@@ -568,6 +574,14 @@ export function useVoice(
       status("Local voice disconnected · microphone off");
     };
   }
+  function startOnLaunch() {
+    if (!canAutoListen(launchOptInAtOpen.current && settings.current.launchVoice,
+      settings.current.wake, !document.hidden, manualActivity.current) ||
+      socket.current || rec.current || !validWake) return;
+    // One attempt per opening. The server retains its exclusive local mic lock.
+    manualActivity.current = true;
+    startLocal();
+  }
   function start() {
     stop();
     if (p.wake) return startLocal();
@@ -608,7 +622,16 @@ export function useVoice(
   }
   useEffect(() => {
     window.addEventListener("pagehide", stop);
+    // A browser may block chimes/speech before its first user gesture.
+    function unlockOnGesture() {
+      if (socket.current && (settings.current.wakeChime || settings.current.ttsEngine === "kokoro"))
+        unlockAudio();
+    }
+    window.addEventListener("pointerdown", unlockOnGesture);
+    window.addEventListener("keydown", unlockOnGesture);
     return () => {
+      window.removeEventListener("pointerdown", unlockOnGesture);
+      window.removeEventListener("keydown", unlockOnGesture);
       window.removeEventListener("pagehide", stop);
       stop();
     };
@@ -616,6 +639,7 @@ export function useVoice(
   return {
     on,
     state,
+    startOnLaunch,
     send,
     stop,
     interrupt,
