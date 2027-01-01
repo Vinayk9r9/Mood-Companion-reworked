@@ -38,7 +38,7 @@ browser voice still work without them.
 
 ## 2. Assistant conversation and sound
 
-- Under Privacy choose Local AI and the optional Kokoro voice, then visit
+- Under Settings → Voice & AI choose Local AI and the optional Kokoro voice, then visit
   Assistant. Prepare each installed model before a first conversation; compare
   with cold operation when not prepared.
 - Start local listening explicitly. Try the wake phrase, listen for the chime,

@@ -31,7 +31,8 @@ with sync_playwright() as pw:
         page.get_by_label("Message").fill(text)
         page.get_by_role("button", name="Send", exact=True).click()
 
-    nav("Privacy")
+    nav("Settings")
+    page.get_by_role("button", name="Voice & AI", exact=True).click()
     page.get_by_label("General Q&A engine").select_option("local")
     nav("Assistant")
     ask("Take me to my collection")

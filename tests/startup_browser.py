@@ -40,7 +40,8 @@ with sync_playwright() as pw:
     page.locator("nav").get_by_role("button", name="Assistant", exact=True).click()
     expect(page.get_by_role("log", name="Conversation")).to_contain_text("You · hello")
     assert page.get_by_label("Message").evaluate("(el) => Boolean(document.querySelector('[role=log]').compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING)")
-    page.locator("nav").get_by_role("button", name="Privacy", exact=True).click()
+    page.locator("nav").get_by_role("button", name="Settings", exact=True).click()
+    page.get_by_role("button", name="Voice & AI", exact=True).click()
     page.get_by_label("Start local voice assistant when the app opens").check()
     assert not sockets
     preparations.clear()

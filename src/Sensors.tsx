@@ -3,18 +3,26 @@ import { Camera, Mic, Square, Pause, VolumeX } from "lucide-react";
 import { playNeural, NeuralVoiceError } from "./NeuralVoice.ts";
 import type { Signal } from "./signals.ts";
 import { ExpressionBench } from "./ExpressionBench.tsx";
-import { Tracker, type Scores, type Pref } from "./core.ts";
+import { Tracker, colors, type Scores, type Pref } from "./core.ts";
 import { canAutoListen } from "./startup.ts";
 export function CameraPanel({
   active,
   setActive,
   visible,
   report,
+  engine,
+  compare,
+  current,
+  openModelSettings,
 }: {
   active: boolean;
   setActive: (b: boolean) => void;
   visible: boolean;
   report: (s: string) => void;
+  engine: Pref["expressionEngine"];
+  compare: boolean;
+  current: {name: string; source: "manual" | "camera" | "none"};
+  openModelSettings: () => void;
 }) {
   const video = useRef<HTMLVideoElement>(null),
     tracker = useRef(new Tracker()),
@@ -25,8 +33,9 @@ export function CameraPanel({
     [box, setBox] = useState<number[]>([]),
     [paused, pause] = useState(false),
     [cal, setCal] = useState(false),
-    [engine, setEngine] = useState("mobilefacenet"),
-    [compare, setCompare] = useState(false),
+    [estimate, setEstimate] = useState("Uncertain"),
+    [latency, setLatency] = useState<number | null>(null),
+    [aspect, setAspect] = useState(4 / 3),
     [comparison, setComparison] = useState<
       Record<string, { scores: Scores; ms: number }>
     >({}),
@@ -40,6 +49,8 @@ export function CameraPanel({
     function reset(s: string) {
       message(s);
       setStats({});
+      setEstimate("Uncertain");
+      setLatency(null);
       setComparison({});
       setComparisonError("");
       setBox([]);
@@ -84,6 +95,8 @@ export function CameraPanel({
           else {
             const label = t.update(d.scores);
             latest.current(label);
+            setEstimate(label);
+            setLatency(d.ms);
             setStats({ ...t.average });
             setComparison(d.comparison || {});
             setComparisonError(d.comparison_error || "");
@@ -122,6 +135,8 @@ export function CameraPanel({
         };
         video.current!.srcObject = s;
         await video.current!.play();
+        if (alive && video.current!.videoWidth && video.current!.videoHeight)
+          setAspect(video.current!.videoWidth / video.current!.videoHeight);
         tick();
       })
       .catch(() => {
@@ -146,122 +161,93 @@ export function CameraPanel({
       setCal(false);
     }
   }, [active]);
+  const formatScore = (v: number) => (v > 0 && v < 0.0001 ? "<0.01" : (v * 100).toFixed(2)) + "%";
+  const scoreRows = (scores: Scores) => Object.entries(scores).map(([label, value]) => (
+    <div className="meter expression-meter" key={label}>
+      <span>{label}</span>
+      <progress aria-label={label + " expression score"} value={value} max={1}
+        style={{accentColor: colors[label as keyof typeof colors]}} />
+      <span>{formatScore(value)}</span>
+    </div>
+  ));
   return (
     <>
-    <section hidden={!visible} className="panel camera">
-      <div>
-        <div className="preview">
-          <video
-            ref={video}
-            muted
-            playsInline
-            hidden={(!box.length && !active) || paused}
-          />
-          {!!box.length && (
-            <i
-              style={{
-                left: 100 * box[0] + "%",
-                top: 100 * box[1] + "%",
-                width: 100 * box[2] + "%",
-                height: 100 * box[3] + "%",
-              }}
-            />
-          )}
-          {(!active || paused) && <Camera size={42} />}
-        </div>
-        <h3>{msg}</h3>
-        <div className="row">
-          <button className="primary" onClick={() => setActive(!active)}>
-            {active ? <Square /> : <Camera />}
-            {active ? "Turn off" : "Enable camera"}
-          </button>
-          {active && (
-            <button onClick={() => pause(!paused)}>
-              <Pause />
-              {paused ? "Resume" : "Pause"}
-            </button>
-          )}
-        </div>
-      </div>
-      <div>
-        <h3>Expression scores</h3>
-        <label>
-          Expression model
-          <select
-            value={engine}
-            disabled={active}
-            onChange={(e) => setEngine(e.target.value)}
-          >
-            <option value="mobilefacenet">MobileFaceNet (original)</option>
-            <option value="emotiefflib">EmotiEffLib (optional test)</option>
-          </select>
-        </label>
-        <label className="check">
-          <input
-            type="checkbox"
-            checked={compare}
-            disabled={active}
-            onChange={(e) => setCompare(e.target.checked)}
-          />
-          Compare both models on the same camera frame
-        </label>
-        <small>
-          Turn off the camera to change models. Only the selected model updates
-          Auto mood.
-        </small>
-        <p>
-          Use the camera alone. Frames go to your local server for analysis and
-          are discarded. Expression estimates can be wrong.
-        </p>
-        {Object.entries(stats).map(([k, v]) => (
-          <div className="meter" key={k}>
-            {k}
-            <progress value={v} max={1} />
-            {v > 0 && v < 0.0001 ? "<0.01" : (v * 100).toFixed(2)}%
+      <section hidden={!visible} className="panel camera live-camera">
+        <div className="camera-feed">
+          <div className="camera-section-head">
+            <h2>Camera preview</h2>
+            <small>{active && !paused ? "Camera session" : paused ? "Paused" : "Off"}</small>
           </div>
-        ))}
-        {comparisonError && <p role="status">{comparisonError}</p>}
-        {compare &&
-          Object.entries(comparison).map(([name, result]) => (
-            <div key={name}>
-              <h3>
-                {name === "mobilefacenet" ? "MobileFaceNet" : "EmotiEffLib"} ·
-                raw scores
-              </h3>
-              <p>Inference: {result.ms} ms</p>
-              {Object.entries(result.scores).map(([label, value]) => (
-                <div className="meter" key={label}>
-                  {label}
-                  <progress value={value} max={1} />
-                  {value > 0 && value < 0.0001
-                    ? "<0.01"
-                    : (value * 100).toFixed(2)}
-                  %
+          <div className="preview" style={{aspectRatio: aspect, maxWidth: Math.round(420 * aspect)}}>
+            <video ref={video} muted playsInline hidden={!active || paused} />
+            {!!box.length && active && !paused && (
+              <i style={{left: 100 * box[0] + "%", top: 100 * box[1] + "%",
+                width: 100 * box[2] + "%", height: 100 * box[3] + "%"}} />
+            )}
+            {(!active || paused) && <div className="camera-empty"><Camera size={42}/><span>{paused ? "Camera paused" : "Camera off"}</span></div>}
+          </div>
+          <p className="camera-status" role="status">{msg}</p>
+          <div className="row">
+            <button className="primary" onClick={() => setActive(!active)}>
+              {active ? <Square /> : <Camera />}{active ? "Turn off" : "Enable camera"}
+            </button>
+            {active && <button onClick={() => pause(!paused)}><Pause />{paused ? "Resume" : "Pause"}</button>}
+          </div>
+          <p className="camera-note">Camera frames are analysed on your local server and discarded. Use the camera alone; expression estimates can be wrong.</p>
+        </div>
+        <div className="camera-analysis">
+          <div className="camera-section-head">
+            <h2>Current mood context</h2>
+            <button onClick={openModelSettings}>Model settings</button>
+          </div>
+          <div className="current-expression" style={{borderColor: colors[current.name as keyof typeof colors]}}>
+            <small>{current.source === "manual" ? "Your selection" : current.source === "camera" ? "Camera estimate" : "No confident estimate"}</small>
+            <h3>{current.name}</h3>
+            <small>{current.source === "manual" ? "Camera expression: " + estimate : "An expression estimate is not a confirmed mood."}</small>
+          </div>
+          <div className="camera-model-line">
+            <span>{engine === "emotiefflib" ? "EmotiEffLib" : "MobileFaceNet"}{compare ? " · comparison on" : ""}</span>
+            {latency !== null && <span>{latency} ms</span>}
+          </div>
+          <h3>Expression scores</h3>
+          {Object.keys(stats).length ? <div className="expression-scores">{scoreRows(stats)}</div>
+            : <p className="camera-note">Scores appear after a usable camera frame is analysed.</p>}
+          {comparisonError && <p role="status">{comparisonError}</p>}
+          <details className="camera-calibration">
+            <summary>Calibration{cal ? " · active" : ""}</summary>
+            <p>Relax your face and hold still before calibrating. Calibration lasts until you turn off the camera.</p>
+            <button disabled={!cal && tracker.current.count < 4}
+              onClick={() => {
+                const t = tracker.current;
+                t.baseline = cal ? {} : { ...t.average };
+                t.clear();
+                setCal(!cal);
+                latest.current("Uncertain");
+                setEstimate("Uncertain");
+                setStats({});
+              }}>
+              {cal ? "Reset calibration" : "Use current face as neutral"}
+            </button>
+          </details>
+          {compare && Object.keys(comparison).length > 0 && (
+            <details className="camera-calibration">
+              <summary>Raw model comparison</summary>
+              {Object.entries(comparison).map(([name, result]) => (
+                <div key={name} className="expression-scores">
+                  <h3>{name === "mobilefacenet" ? "MobileFaceNet" : "EmotiEffLib"}</h3>
+                  <small>Inference: {result.ms} ms</small>
+                  {scoreRows(result.scores)}
                 </div>
               ))}
-            </div>
-          ))}
-        <button
-          disabled={!cal && tracker.current.count < 4}
-          onClick={() => {
-            let t = tracker.current;
-            t.baseline = cal ? {} : { ...t.average };
-            t.clear();
-            setCal(!cal);
-          }}
-        >
-          {cal ? "Reset calibration" : "Use current face as neutral"}
-        </button>
-        <p>
-          Relax your face and hold still before calibrating. Calibration lasts
-          until you turn off the camera.
-        </p>
-      </div>
-    </section>
-    <div hidden={!visible || !compare}><ExpressionBench comparison={comparison} /></div>
+            </details>
+          )}
+        </div>
+      </section>
+      <div hidden={!visible || !compare}><ExpressionBench comparison={comparison} /></div>
     </>
   );
 }
+
 export function useVoice(
   p: Pref,
   run: (q: string, signal: AbortSignal, tone?: Signal) => string | Promise<string>,

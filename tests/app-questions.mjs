@@ -19,6 +19,8 @@ test("specific app navigation remains separate from recommendation and factual q
   for (const q of ["I know Jordan", "what is the history of music", "show me music", "Could you show me music?", "music", "show me movies",
     "don't take me to my journal", "recommend a movie"])
     assert.equal(menuNavigation(q), null, q);
+  assert.deepEqual(menuNavigation("Open settings"), {kind:"page",page:8});
+  assert.deepEqual(menuNavigation("Open preferences"), {kind:"page",page:8});
   assert.equal(menuQuestion("and it is in the menu"), true);
   assert.equal(menuQuestion("what's in the menu?"), true);
   assert.equal(menuQuestion("what's on the restaurant menu?"), false);

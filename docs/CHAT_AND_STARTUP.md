@@ -8,7 +8,7 @@ the popup does not stop voice listening. The global Stop voice and fixed
 Stop mic buttons release the microphone.
 
 On the next app opening, **Prepare installed models automatically on launch**
-(Privacy, on by default) runs a sequential local preparation queue for
+(Settings → Model preparation, on by default) runs a sequential local preparation queue for
 existing configured installations: EmotiEffLib, Faster Whisper if local
 Whisper wake is enabled, Kokoro if selected as spoken output, and Ollama if
 local or automatic Q&A is selected. No downloads, camera frames, microphone
@@ -18,7 +18,7 @@ prepare models until a later opening. Manual preparation remains available.
 Cancel preparation or start a camera or conversation to give active use
 priority. An already-running CPU model load can finish in the background.
 
-**Start local voice assistant when the app opens** (Privacy) is off by default
+**Start local voice assistant when the app opens** (Settings → Voice & AI) is off by default
 and requires offline continuous wake mode and explicit user opt-in. It
 takes effect on the next opening (not immediately when checked). A visible,
 valid session starts once after automatic preparation finishes or immediately

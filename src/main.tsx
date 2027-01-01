@@ -77,10 +77,12 @@ const pages = [
   "Assistant",
   "Journal",
   "Saved",
-  "Preferences",
+  "Settings",
   "Privacy",
   "Fun mode",
 ];
+const settingsCategories = ["Appearance", "Content", "Features", "Expression models", "Voice & AI", "Model preparation"] as const;
+type SettingsCategory = typeof settingsCategories[number];
 const icons = [
   House,
   ScanFace,
@@ -127,6 +129,7 @@ function App() {
     [query, type] = useState(""),
     [reply, answer] = useState(""),
     [track, pick] = useState("");
+  const [settingsCategory, setSettingsCategory] = useState<SettingsCategory>("Appearance");
   const [chatPopup, setChatPopup] = useState(false);
   const [chatPosition, setChatPosition] = useState<PopupPosition | null>(null);
   const chatLauncher = useRef<HTMLButtonElement>(null);
@@ -323,6 +326,10 @@ function App() {
     filter(filters);
     window.scrollTo(0, 0);
   }
+  function openSettings(category: SettingsCategory) {
+    setSettingsCategory(category);
+    nav(8);
+  }
   const ranked = rank(p, f, fb, meta, target, mode, seed, date.getHours());
   const saved = rank(
     p,
@@ -484,7 +491,7 @@ function App() {
     const toneCheck = /^check my tone[.!? ]*$/i.test(q.trim());
     if (toneCheck && manual) return respond("Your selected mood is active. Choose Auto for optional mood checks.");
     if (toneCheck && (!p.voiceSignal || !tone))
-      return respond("Enable voice checks in Privacy, start local Whisper listening and say check my tone.");
+      return respond("Enable voice checks in Settings → Features, start local Whisper listening and say check my tone.");
     const acceptHint = review?.proposal && q.trim().replace(/[.!]+$/, "") === "use " + review.proposal.toLowerCase();
     const reported = acceptHint ? {mood: review!.proposal!, request: choices.length ? previousRequest.current : ""}
       : parseMoodReport(input, choices.length > 0);
@@ -658,11 +665,11 @@ function App() {
     async function generalAnswer(propose = false) {
       if (chatMode === "basic")
         return respond(
-          "General questions need optional AI. Choose Local, Hosted or Automatic under Privacy. Built-in commands still work.",
+          "General questions need optional AI. Choose Local, Hosted or Automatic under Settings → Voice & AI. Built-in commands still work.",
         );
       if (chatMode === "hosted" && !p.hostedConsent)
         return respond(
-          "Hosted AI needs your explicit permission to send question text. Enable hosted sharing in Privacy first.",
+          "Hosted AI needs your explicit permission to send question text. Enable hosted sharing in Settings → Voice & AI first.",
         );
       try {
         const response = await fetch("/api/chat", {
@@ -1030,6 +1037,7 @@ function App() {
   );
   const prep = useModelPreparation({
     ready: p.ready, automatic: p.prepareOnLaunch,
+    expression: p.expressionEngine === "emotiefflib" || p.compareExpressions,
     local: chatMode === "local" || chatMode === "auto",
     neural: p.speak && p.ttsEngine === "kokoro",
     whisper: p.wake && p.wakeEngine === "whisper",
@@ -1117,27 +1125,84 @@ function App() {
     );
   }
   const privacy = (
-    <div className="panel stack">
-      <h2>Optional mood checks</h2>
+    <div className="panel stack settings-panel">
+      <h2>Camera and microphone</h2>
+      <p>The camera and microphone start only when you enable them, including the optional microphone startup setting. Local voice continues while this tab is open, even when minimized; closing or reloading stops it. Switching tabs stops camera and browser dictation. Local camera frames and voice recordings are processed in memory and discarded. Browser dictation may upload audio.</p>
+      <button onClick={() => openSettings("Voice & AI")}>Microphone, voice and hosted AI permissions</button>
+      <h2>Local data and online services</h2>
+      <p>Local preferences, saves and journal entries are visible to anyone using this browser profile. Online discovery sends genre queries and your selected region to TMDB, not camera or microphone data. Searches share entered city with Ticketmaster or search terms with Apple. Artwork loads from providers. Offline mode keeps the catalogue local; external links and browser speech recognition may still use the network.</p>
+      <p>Hosted AI requires separate permission to share question text and recent hosted Q&A. Camera frames, recordings, journal and API keys are not included. Meal suggestion links share no mood or location.</p>
+      <button onClick={() => openSettings("Features")}>Manage journaling, online listings and optional mood checks</button>
+      <button onClick={() => nav(6)}>View or export journal</button>
+    </div>
+  );
+  const settings = (
+    <div className="settings-layout">
+      <div className="settings-categories" role="group" aria-label="Settings categories">
+        {settingsCategories.map(category => (
+          <button key={category} aria-pressed={settingsCategory === category}
+            onClick={() => setSettingsCategory(category)}>{category}</button>
+        ))}
+      </div>
+      <section className="panel stack settings-panel" aria-label={settingsCategory}>
+        <h2>{settingsCategory}</h2>
+        {settingsCategory === "Appearance" && <>
+      {toggle("light", "Light theme")}
+      {toggle("adaptiveGradients", "Adapt gradients to recommendation mood")}
+      <p>Keep a fixed lavender palette, or let the colors follow your held mood selection.</p>
+        </>}
+        {settingsCategory === "Content" && <>
+      {field("name", "First name or nickname")}
+      {field("genres", "Favourite genres · comma separated")}
+      {field("language", "Preferred languages")}
+      {field("subscriptions", "Streaming services · comma separated")}
+      {field("region", "Country code · e.g. IN")}
+      {field("city", "City · optional")}
+      <label>
+        Hold recommendation snapshot for
+        <select
+          value={p.hold}
+          onChange={(e) => pref({ hold: +e.target.value })}
+        >
+          {[1, 5, 10, 20, 30].map((n) => (
+            <option value={n} key={n}>
+              {n} min
+            </option>
+          ))}
+        </select>
+      </label>
+
+        </>}
+        {settingsCategory === "Features" && <>
+      {toggle("history", "Save mood snapshots and notes on this browser")}
+      {toggle("online", "Online listings and artwork")}
+      {toggle("foodSuggestions", "Optional meal idea popups")}
+      <p>Meal ideas are optional suggestions, not medical advice. Choose what suits you; links open delivery websites and share no mood or location.</p>
+      <h3>Optional mood checks</h3>
       {toggle("textSignal","Check wording in personal messages locally")}
       {toggle("voiceSignal","Check tone in local Whisper commands")}
       <p>Checks use English text and accepted voice commands. Start local listening separately for voice. A combined estimate needs your confirmation before it changes your selection. Model scores can be wrong.</p>
       <SignalSetup />
-      <h2>Data and voice settings</h2>
-      {toggle("history", "Save mood snapshots and notes on this browser")}
-      {toggle("online", "Online listings and artwork")}
-      {toggle("foodSuggestions", "Optional meal idea popups")}
-      <p>Meal ideas are based on time of day and selected or estimated mood for variety, not medical advice. Links open delivery websites only; no mood or location is sent to them.</p>
-      <p>
-        Online discovery sends genre queries and your selected region to TMDB,
-        not camera or microphone data. Searches share the entered city with
-        Ticketmaster or search terms with Apple. Artwork loads from providers.
-        Offline mode keeps the catalogue local. External links and speech
-        recognition may still use the network.
-      </p>
-      {toggle("light", "Light theme")}
+        </>}
+        {settingsCategory === "Expression models" && <>
+          <label>Expression model
+            <select value={p.expressionEngine} disabled={camera}
+              onChange={e => pref({expressionEngine: e.target.value as Pref["expressionEngine"]})}>
+              <option value="emotiefflib">EmotiEffLib (default)</option>
+              <option value="mobilefacenet">MobileFaceNet (original)</option>
+            </select>
+          </label>
+          <label className="check">
+            <input type="checkbox" checked={p.compareExpressions} disabled={camera}
+              onChange={e => pref({compareExpressions: e.target.checked})} />
+            Compare both models on the same camera frame
+          </label>
+          <p>{camera ? "Turn off the camera before changing models." : "Only the selected model updates the Auto mood estimate. Comparison uses more CPU."}</p>
+          <p>EmotiEffLib requires its separately installed ONNX model. If it is unavailable, follow the setup guide in README.md or select MobileFaceNet. Neither model confirms how you feel.</p>
+          <button onClick={() => nav(1)}>Open Live Monitor</button>
+        </>}
+        {settingsCategory === "Voice & AI" && <>
       {toggle("wake", "Use offline continuous wake-phrase mode")}
-      {toggle("prepareOnLaunch", "Prepare installed models automatically on launch")}
       <label className="check">
         <input type="checkbox" checked={p.launchVoice && p.wake} disabled={!p.wake}
           onChange={event => {
@@ -1152,6 +1217,7 @@ function App() {
       {field("wakePhrase", "Wake phrase (2–8 English words)")}
       {toggle("wakeChime", "Play a chime when the assistant wakes")}
       {toggle("followup", "Allow hands-free follow-up replies")}
+      <h3>General Q&A</h3>
       <label>
         General Q&A engine
         <select
@@ -1229,6 +1295,7 @@ function App() {
         turns. Say “end conversation” to return to standby. Only enable when
         people nearby consent.
       </p>
+      <h3>Speech recognition</h3>
       <label>
         Offline wake and command speech engine
         <select
@@ -1324,6 +1391,7 @@ function App() {
         Changing the phrase, pronunciation or sensitivity stops the current
         session.
       </p>
+      <h3>Spoken responses</h3>
       {toggle("speak", "Read answers aloud")}
       <label>
         Speech output engine
@@ -1377,42 +1445,13 @@ function App() {
       {p.ttsEngine === "kokoro" &&
         toggle("ttsFastFallback", "Use local system voice if Kokoro takes over 4 seconds to start")}
       {voice.ttsNote && <small role="status">{voice.ttsNote}</small>}
-      <p>
-        The camera and microphone start only when you enable them. Local voice
-        continues while this tab is open, even when minimized; closing or
-        reloading stops it. Switching tabs stops camera and browser dictation.
-        Local voice processes audio in memory on this PC. Browser dictation may
-        upload audio. Local preferences, saves and journal entries are visible
-        to anyone using this browser profile.
-      </p>
-    </div>
-  );
-  const preferences = (
-    <div className="panel stack">
-      <h2 className="appearance-heading">Appearance</h2>
-      {toggle("light", "Light theme")}
-      {toggle("adaptiveGradients", "Adapt gradients to recommendation mood")}
-      <p className="appearance-note">Keep a fixed lavender palette, or let the colors follow your held mood selection. Camera and recommendation settings are unchanged.</p>
-      <h2 className="appearance-heading">Content preferences</h2>
-      {field("name", "First name or nickname")}
-      {field("genres", "Favourite genres · comma separated")}
-      {field("language", "Preferred languages")}
-      {field("subscriptions", "Streaming services · comma separated")}
-      {field("region", "Country code · e.g. IN")}
-      {field("city", "City · optional")}
-      <label>
-        Hold recommendation snapshot for
-        <select
-          value={p.hold}
-          onChange={(e) => pref({ hold: +e.target.value })}
-        >
-          {[1, 5, 10, 20, 30].map((n) => (
-            <option value={n} key={n}>
-              {n} min
-            </option>
-          ))}
-        </select>
-      </label>
+
+        </>}
+        {settingsCategory === "Model preparation" && <>
+          {toggle("prepareOnLaunch", "Prepare installed models automatically on launch")}
+          {prep.controls}
+        </>}
+      </section>
     </div>
   );
   function art(i: Item) {
@@ -1986,6 +2025,10 @@ function App() {
               active={camera}
               setActive={enable}
               report={report}
+              engine={p.expressionEngine}
+              compare={p.compareExpressions}
+              current={current}
+              openModelSettings={() => openSettings("Expression models")}
             />
             {page === 0 && (
               <>
@@ -2047,7 +2090,7 @@ function App() {
                 {p.online ? (
                   <Online music={false} p={p} initial={p.city} />
                 ) : (
-                  <button onClick={() => nav(9)}>
+                  <button onClick={() => openSettings("Features")}>
                     Enable online listings for events
                   </button>
                 )}
@@ -2181,7 +2224,7 @@ function App() {
                   : "Voice checks require offline wake mode with Faster Whisper."}</small>}
                 <small>Dictate, review the recognized text, then send. Stop wake listening first.</small>
                 {chatConversation(false)}
-                <button onClick={() => nav(9)}>Voice settings</button>
+                <button onClick={() => openSettings("Voice & AI")}>Voice settings</button>
               </div>
             )}
             {page === 10 && <FunMode mood={current.name} beforePlay={voice.stop} />}
@@ -2253,7 +2296,7 @@ function App() {
                   ))}
               </>
             )}
-            {page === 8 && preferences}
+            {page === 8 && settings}
             {page === 9 && (
               <>
                 {privacy}

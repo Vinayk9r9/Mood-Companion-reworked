@@ -7,6 +7,7 @@ type Props = {
   local: boolean;
   neural: boolean;
   whisper: boolean;
+  expression: boolean;
   voice: string;
   speed: number;
   busy: boolean;
@@ -95,7 +96,7 @@ export function useModelPreparation(config: Props) {
   useEffect(() => { if (config.busy || (isStartup.current && !config.automatic)) cancel(); }, [config.busy, config.automatic]);
   useEffect(() => {
     return () => { if (active.current) cancel(); };
-  }, [config.local, config.neural, config.whisper, config.voice, config.speed]);
+  }, [config.local, config.neural, config.whisper, config.expression, config.voice, config.speed]);
 
   const controls = (
     <div className="stack">

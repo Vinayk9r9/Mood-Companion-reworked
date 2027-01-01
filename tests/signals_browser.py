@@ -48,9 +48,11 @@ with sync_playwright() as pw:
     ask("I had a rough day. Can you suggest something funny?")
     expect(page.get_by_role("heading",name="Movies & TV",exact=True)).to_be_visible()
     assert not clauses
-    nav("Privacy")
+    nav("Settings")
+    page.get_by_role("button", name="Features", exact=True).click()
     page.get_by_label("Check wording in personal messages locally").check()
     page.get_by_label("Check tone in local Whisper commands").check()
+    page.get_by_role("button", name="Voice & AI", exact=True).click()
     page.get_by_label("Use offline continuous wake-phrase mode").check()
     assert not sockets
     ask("I had a rough day. Can you suggest something funny?")
@@ -64,8 +66,10 @@ with sync_playwright() as pw:
     expect(mood).to_have_value("Happy")
     assert len(clauses)==1
     mood.select_option("")
-    nav("Live monitor")
+    nav("Settings")
+    page.get_by_role("button", name="Expression models", exact=True).click()
     page.get_by_label("Compare both models on the same camera frame").check()
+    nav("Live monitor")
     click("Enable camera")
     expect(mood.locator("option").first).to_have_text("Auto · Happy",timeout=12000)
     click("Count frame")

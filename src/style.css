@@ -802,3 +802,41 @@ form textarea {
   .rec-card .actions { justify-content: flex-start; }
   .rec-card .actions button { min-height: 44px; min-width: 44px; justify-content: center; }
 }
+
+/* Settings and Live Monitor use shared surface treatment, with concise local controls. */
+.settings-layout { display: grid; grid-template-columns: 210px minmax(0, 1fr); gap: 18px; align-items: start; }
+.settings-categories { display: grid; gap: 6px; padding: 12px 0; }
+.settings-categories button { justify-content: flex-start; text-align: left; background: transparent; }
+.settings-categories button[aria-pressed="true"] { background: var(--action-fill); color: #141521; }
+.settings-panel { margin-top: 0; gap: 13px; min-width: 0; }
+.settings-panel > h2 { margin: 0 0 8px; font-size: 25px; }
+.settings-panel > h3 { margin: 16px 0 0; font-size: 18px; }
+.settings-panel > p { margin: 0; max-width: 76ch; }
+.settings-panel > label { max-width: 680px; }
+.settings-panel > button { justify-self: start; }
+.live-camera:not([hidden]) { grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); gap: clamp(18px, 3vw, 40px); align-items: start; }
+.camera-feed, .camera-analysis { min-width: 0; }
+.camera-section-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin-bottom: 16px; }
+.camera-section-head h2 { margin: 0; font-size: 22px; }
+.camera-feed .preview { width: 100%; aspect-ratio: 4/3; margin-inline: auto; }
+.camera-feed video { object-fit: contain; }
+.camera-empty { display: grid; place-items: center; gap: 8px; color: #bfc2d2; }
+.camera-empty svg { width: 42px; height: 42px; }
+.camera-status { margin: 12px 0; color: var(--ink); }
+.camera-note { font-size: 13px; max-width: 64ch; }
+.current-expression { padding: 16px; border: 1px solid var(--line); border-radius: 14px; background: linear-gradient(135deg, color-mix(in srgb, var(--accent) 16%, var(--surface)), var(--surface)); }
+.current-expression h3 { margin: 5px 0; font-size: clamp(28px, 3vw, 42px); }
+.camera-model-line { display: flex; justify-content: space-between; gap: 8px; font-size: 13px; color: var(--muted); margin: 12px 0 20px; font-variant-numeric: tabular-nums; }
+.camera-analysis > h3 { margin: 12px 0; font-size: 18px; }
+.expression-meter { grid-template-columns: minmax(70px, 100px) minmax(0, 1fr) 64px; font-variant-numeric: tabular-nums; }
+.expression-meter > span:last-child { text-align: right; }
+.expression-meter progress { height: 10px; }
+.camera-calibration { padding: 2px 0 12px; border-top: 1px solid var(--line); margin-top: 14px; }
+.camera-calibration summary { font-weight: 600; color: var(--ink); margin: 12px 0; }
+@media (max-width: 1080px) {
+  .live-camera:not([hidden]) { grid-template-columns: 1fr; }
+}
+@media (max-width: 840px) {
+  .settings-layout { grid-template-columns: 1fr; gap: 6px; }
+  .settings-categories { display: flex; flex-wrap: wrap; padding: 0; }
+}

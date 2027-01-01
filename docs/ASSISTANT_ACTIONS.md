@@ -2,7 +2,7 @@
 
 Prerequisite: installed `qwen3:4b-instruct-2507-q4_K_M`, configured as
 `LOCAL_CHAT_MODEL` in the server environment or local .env. Choose **Local AI**
-under Privacy. This beta does not use hosted AI or Automatic mode for actions.
+under Settings → Voice & AI. This beta does not use hosted AI or Automatic mode for actions.
 
 Direct built-in commands are unchanged. When a natural-language request does
 not match an existing command or recognized general question, the adapter

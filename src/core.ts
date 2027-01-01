@@ -405,6 +405,8 @@ export const defaults = {
   city: "",
   light: false,
   adaptiveGradients: true,
+  expressionEngine: "emotiefflib" as "emotiefflib" | "mobilefacenet",
+  compareExpressions: false,
   history: false,
   foodSuggestions: false,
   textSignal: false,

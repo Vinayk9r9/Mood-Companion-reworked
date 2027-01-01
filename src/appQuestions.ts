@@ -21,7 +21,7 @@ const menuPages = {
   home: 0, dashboard: 0, "live monitor": 1,
   "movies & tv": 2, "movies and tv": 2, movies: 2, music: 3, activities: 4,
   assistant: 5, journal: 6, journals: 6, "mood history": 6, history: 6,
-  saved: 7, "saved list": 7, preferences: 8, privacy: 9, "fun mode": 10,
+  saved: 7, "saved list": 7, preferences: 8, settings: 8, privacy: 9, "fun mode": 10,
 } as const;
 type AppNav = {kind: "page"; page: number} | {kind: "clarify-journal"};
 
