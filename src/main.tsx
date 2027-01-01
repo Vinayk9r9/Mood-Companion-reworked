@@ -66,6 +66,7 @@ import { actionCommand, actionLabel, actionPage, isActionCancellation, isActionC
   parseAssistantAction, type AssistantAction } from "./assistantActions.ts";
 import { moodQuestion, menuNavigation, menuQuestion } from "./appQuestions.ts";
 import { appearancePalette } from "./appearance.ts";
+import { RecommendationArtwork } from "./RecommendationArtwork.tsx";
 import "./style.css";
 const pages = [
   "Home",
@@ -1438,8 +1439,8 @@ function App() {
       search = encodeURIComponent(i.title + " " + (i.artist || "")),
       music = i.kind === "Music";
     return (
-      <article key={i.id}>
-        {art(i)}
+      <article className="rec-card catalogue-card" key={i.id}>
+        <RecommendationArtwork src={meta[i.id]?.art} kind={screen(i) ? "screen" : music ? "music" : "activity"} />
         <div className="body">
           <small>
             {i.kind} · {i.year || i.artist || i.place} ·{" "}
@@ -1574,7 +1575,7 @@ function App() {
   }
   function grid(list: (Item & { why?: string })[]) {
     return list.length ? (
-      <div className="grid">{list.map(card)}</div>
+      <div className="grid rec-grid">{list.map(card)}</div>
     ) : (
       <p>No picks yet. Save something or loosen your filters.</p>
     );
@@ -2200,7 +2201,7 @@ function App() {
               <>
                 {grid(saved)}
                 {onlineSaved.length > 0 && (
-                  <section className="stack">
+                  <section className="stack saved-online-list">
                     <h2>Saved online recommendations</h2>
                     {onlineSaved.map((option, index) => (
                       <div

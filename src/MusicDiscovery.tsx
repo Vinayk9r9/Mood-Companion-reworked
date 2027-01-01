@@ -6,6 +6,7 @@ import {
   type DiscoveryState,
 } from "./onlineState.ts";
 import { RecommendationSkeleton } from "./TMDB.tsx";
+import { RecommendationArtwork } from "./RecommendationArtwork.tsx";
 
 export type MusicPick = {
   title: string;
@@ -158,9 +159,9 @@ export function MusicDiscoveryPanel({
 }) {
   const [style, setStyle] = useState("");
   return (
-    <section className="panel stack" aria-busy={busy}>
+    <section className="panel stack recommendation-discovery" aria-busy={busy}>
       <h2>Discover music · MusicBrainz</h2>
-      <div className="row">
+      <div className="row controls">
         <label>
           Style{" "}
           <select value={style} onChange={(e) => setStyle(e.target.value)}>
@@ -180,17 +181,17 @@ export function MusicDiscoveryPanel({
       {busy ? (
         <RecommendationSkeleton testId="music-skeleton" />
       ) : (
-        <div className="grid">
+        <div className="grid rec-grid">
           {items.map((item) => (
-            <article key={item.musicbrainz || item.apple}>
-              {item.art && <img className="art" src={item.art} alt="" />}
+            <article className="rec-card music-card" key={item.musicbrainz || item.apple}>
+              <RecommendationArtwork src={item.art} kind="music" />
               <div className="body">
                 <h3>{item.title}</h3>
                 <p>
                   {item.artist} · {Math.floor(item.seconds / 60)}:
                   {String(item.seconds % 60).padStart(2, "0")}
                 </p>
-                <div className="row">
+                <div className="row rec-links">
                   <a href={item.apple} target="_blank" rel="noreferrer">
                     Apple Music
                   </a>

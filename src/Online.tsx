@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import type { Pref } from "./core.ts";
+import { RecommendationArtwork } from "./RecommendationArtwork.tsx";
 export async function get(path: string) {
   const r = await fetch("/api/" + path, { signal: AbortSignal.timeout(12000) });
   const d = await r.json();
@@ -55,7 +56,7 @@ export function Online({
           ? "Search for a song, album or artist. Open the provider for playback."
           : "City search with requested radius. Coverage varies. Verify distance, admission and age requirements with the venue."}
       </p>
-      <div className="row">
+      <div className="row controls">
         <input
           placeholder={music ? "Artist or track" : "City"}
           value={query}
@@ -80,16 +81,16 @@ export function Online({
           Search in {p.region}
         </button>
       </div>
-      <p>{msg}</p>
+      {msg && <p role="status">{msg}</p>}
       {results.map((r, i) => (
         <a
-          className="result"
+          className="result compact-result"
           key={i}
           href={r.url}
           target="_blank"
           rel="noreferrer"
         >
-          {r.art && <img width="65" src={r.art} alt="" />}
+          <RecommendationArtwork src={r.art} kind={music ? "music" : "activity"} />
           <span>
             {r.title}
             <br />
