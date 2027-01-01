@@ -22,7 +22,6 @@ import {
   Moon,
   Smile,
   MessageCircle,
-  X,
 } from "lucide-react";
 import {
   defaults,
@@ -61,6 +60,8 @@ import { SignalSetup, ReviewPanel } from "./SignalReview.tsx";
 import { quickReply } from "./quickReply.ts";
 import { useModelPreparation } from "./ModelPrep.tsx";
 import { ChatTranscript } from "./ChatTranscript.tsx";
+import { FloatingChat } from "./FloatingChat.tsx";
+import type { PopupPosition } from "./popupPosition.ts";
 import { parseMoodReport, appendMood, activityPicks } from "./moodHistory.ts";
 import { actionCommand, actionLabel, actionPage, isActionCancellation, isActionConfirmation,
   parseAssistantAction, type AssistantAction } from "./assistantActions.ts";
@@ -126,6 +127,8 @@ function App() {
     [reply, answer] = useState(""),
     [track, pick] = useState("");
   const [chatPopup, setChatPopup] = useState(false);
+  const [chatPosition, setChatPosition] = useState<PopupPosition | null>(null);
+  const chatLauncher = useRef<HTMLButtonElement>(null);
   const [review, setReview] = useState<SignalReview | null>(null);
   const moodRevision = useRef(0);
   const previousRequest = useRef("");
@@ -1035,10 +1038,14 @@ function App() {
   useEffect(() => {
     if (prep.startupDone && !prep.startupCancelled) voice.startOnLaunch();
   }, [prep.startupDone, prep.startupCancelled]);
+  function closeChat() {
+    setChatPopup(false);
+    requestAnimationFrame(() => chatLauncher.current?.focus());
+  }
   useEffect(() => {
     if (!chatPopup) return;
     function escape(event: KeyboardEvent) {
-      if (event.key === "Escape") setChatPopup(false);
+      if (event.key === "Escape") closeChat();
     }
     window.addEventListener("keydown", escape);
     return () => window.removeEventListener("keydown", escape);
@@ -1680,23 +1687,33 @@ function App() {
       {grid(list.slice(0, 3))}
     </section>
   );
-  const ask = (
+  function sendDraft() {
+    if (!query.trim() || voice.dictating) return;
+    void voice.send(query);
+    type("");
+  }
+  const ask = (compact: boolean) => (
     <form
       className="row"
       onSubmit={(e) => {
         e.preventDefault();
-        voice.send(query);
-        type("");
+        sendDraft();
       }}
     >
       <textarea
-        rows={2}
+        rows={compact ? 1 : 2}
         aria-label="Message"
-        placeholder="Ask for a movie or a 15 minute activity…"
+        placeholder="Type a message…"
         value={query}
         onChange={(e) => type(e.target.value)}
+        onKeyDown={event => {
+          if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
+            event.preventDefault();
+            sendDraft();
+          }
+        }}
       />
-      <button disabled={voice.dictating}>Send</button>
+      <button type="submit" disabled={voice.dictating || !query.trim()}>Send</button>
     </form>
   );
   const conversationActions = (
@@ -1797,7 +1814,7 @@ function App() {
       </div>
       <div className="chat-composer">
         {voice.dictationControls}
-        {ask}
+        {ask(compact)}
       </div>
     </div>
   );
@@ -2289,14 +2306,10 @@ function App() {
           {page !== 5 && (
             <>
               {chatPopup && (
-                <section className="chat-popup panel" role="region" aria-label="Assistant popup">
-                  <div className="chat-popup-heading row">
-                    <span className="chat-popup-title"><MessageCircle size={20} /> Assistant</span>
-                    <button type="button" onClick={() => nav(5)}>Full assistant</button>
-                    <button type="button" aria-label="Close assistant popup" onClick={() => setChatPopup(false)}><X /></button>
-                  </div>
+                <FloatingChat position={chatPosition} onPosition={setChatPosition}
+                  onClose={closeChat} onExpand={() => nav(5)}>
                   {chatConversation(true)}
-                </section>
+                </FloatingChat>
               )}
               <div className="chat-dock">
                 {voice.on && (
@@ -2304,7 +2317,7 @@ function App() {
                     <Mic /> Stop mic
                   </button>
                 )}
-                <button className="chat-launcher primary" type="button" aria-expanded={chatPopup}
+                <button ref={chatLauncher} className="chat-launcher primary" type="button" aria-expanded={chatPopup}
                   aria-label={chatPopup ? "Close assistant chat" : "Open assistant chat"}
                   onClick={() => setChatPopup(open => !open)}>
                   <MessageCircle /> {chatPopup ? "Close chat" : "Assistant chat"}
