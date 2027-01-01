@@ -238,9 +238,10 @@ number or title to see its description. Change mode still uses the chosen target
 Surprise remains general discovery. This is not medical or mental-health advice.
 
 Enable the local Journal to record self-reports and camera estimates. The mood
-history graph displays the latest 60 check-ins in the selected date period;
-hollow dots identify camera estimates and filled dots identify confirmed or
-self-reported entries. The x-axis is check-in order, not evenly spaced time.
+history graph groups all check-ins in the selected local calendar period by
+day (or four-hour intervals for a single date). Hollow markers identify camera
+estimates and filled markers identify user-reported or corrected entries.
+Counts, source filters, and individual editable entries are shown separately.
 Uncertain estimates are not logged. Repeated identical camera estimates within
 five minutes are deduplicated, and new entries are bounded to 1000. Journal
 storage, correction, deletion and export remain on the device. No raw audio or

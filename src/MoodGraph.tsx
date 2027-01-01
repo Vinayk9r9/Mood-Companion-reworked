@@ -1,37 +1,52 @@
+import type { CSSProperties } from "react";
 import { colors, moods } from "./core.ts";
-import { timeline, type MoodEntry } from "./moodHistory.ts";
+import type { MoodEntry } from "./moodHistory.ts";
+import type { JournalBucket } from "./journalView.ts";
 
-export function MoodGraph({ entries }: { entries: MoodEntry[] }) {
-  const points = timeline(entries);
-  if (!points.length) return <p>No mood check-ins for this period. Enable journaling and log a mood to see your graph.</p>;
+export function MoodGraph({ entries, buckets }: { entries: MoodEntry[]; buckets: JournalBucket[] }) {
   return (
     <section className="mood-graph-section" aria-label="Mood history graph">
-      <h3>Mood history</h3>
-      <p className="muted">Latest {points.length} check-ins in recorded order — intervals are not evenly spaced. Hollow dots are camera estimates, not confirmed feelings.</p>
-      <div className="mood-graph-scroll" tabIndex={0}>
-        <div className="mood-graph" style={{ gridTemplateColumns: "100px repeat(" + points.length + ", minmax(28px, 1fr))" }}>
-          {moods.map(mood => (
-            <div className="mood-graph-row" key={mood}>
-              <span className="mood-graph-label">{mood}</span>
-              {points.map((entry, index) => (
-                <div key={index} className="mood-graph-cell">
-                  {entry.mood === mood && (
-                    <span role="img" className={"mood-dot " + (entry.source === "Estimated" ? "estimated" : "")}
-                      style={{color: colors[mood as keyof typeof colors]}}
-                      aria-label={mood + ", " + entry.source + ", " + new Date(entry.date).toLocaleString()}
-                      title={mood + " · " + entry.source + " · " + new Date(entry.date).toLocaleString()} />
-                  )}
-                </div>
-              ))}
-            </div>
-          ))}
-          <div className="mood-graph-row">
-            <span className="mood-graph-label">Check-in</span>
-            {points.map((entry, i) => <span key={i} className="mood-graph-tick" title={new Date(entry.date).toLocaleString()}>{i + 1}</span>)}
-          </div>
-        </div>
+      <h2>Mood history</h2>
+      <div className="graph-legend">
+        <span><i className="graph-mark graph-reported" aria-hidden="true" /> User-reported or corrected</span>
+        <span><i className="graph-mark graph-estimated" aria-hidden="true" /> Camera estimate</span>
       </div>
-      <small>{new Date(points[0].date).toLocaleString()} → {new Date(points[points.length - 1].date).toLocaleString()}</small>
+      {!entries.length ? (
+        <p className="journal-empty">No check-ins match this period. Change the filters or log a mood.</p>
+      ) : <>
+        <div className="mood-graph-scroll" tabIndex={0} role="region" aria-label="Scrollable mood chart">
+          <table className="mood-calendar">
+            <thead><tr>
+              <th scope="col" className="mood-graph-label">Mood</th>
+              {buckets.map(bucket => <th key={bucket.start} scope="col">{bucket.label}</th>)}
+            </tr></thead>
+            <tbody>
+              {moods.map(mood => (
+                <tr key={mood}>
+                  <th scope="row" className="mood-graph-label">{mood}</th>
+                  {buckets.map(bucket => {
+                    const points = entries.filter(e => e.mood === mood && e.date >= bucket.start && e.date < bucket.end);
+                    const reported = points.filter(e => e.source !== "Estimated");
+                    const estimated = points.filter(e => e.source === "Estimated");
+                    return <td key={bucket.start}>
+                      <div className="graph-cell-marks" style={{"--mood-color": colors[mood as keyof typeof colors]} as CSSProperties}>
+                        {[{points:reported, type:"reported"}, {points:estimated, type:"estimated"}].map(({points, type}) => points.length > 0 && (
+                          <span key={type} role="img" className={"graph-mark graph-" + type}
+                            aria-label={mood + ", " + [...new Set(points.map(e => e.source))].join(", ") + ", " + points.length + " check-ins, " + new Date(bucket.start).toLocaleString()}
+                            title={mood + " · " + points.length + " " + (type === "estimated" ? "camera estimates" : "user-reported check-ins") + " · " + bucket.label}>
+                            {points.length > 1 ? points.length : ""}
+                          </span>
+                        ))}
+                      </div>
+                    </td>;
+                  })}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        <small>Counts are grouped into {buckets.length === 6 ? "four-hour intervals" : "calendar days"}. Camera estimates are not confirmed feelings.</small>
+      </>}
     </section>
   );
 }
