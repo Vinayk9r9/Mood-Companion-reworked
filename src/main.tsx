@@ -97,11 +97,15 @@ const icons = [
   Settings,
   Smile,
 ];
+// The beta server injects an allowlisted tester ID into its authenticated HTML.
+const betaTester = document.querySelector<HTMLMetaElement>('meta[name="mood-beta-tester"]')?.content;
+const beta = !!betaTester;
+const storagePrefix = beta ? "mc.beta." + betaTester + "." : "mc.";
 function stored<T>(key: string, initial: T) {
   const [v, set] = useState<T>(
-    () => JSON.parse(localStorage.getItem("mc." + key) ?? "null") ?? initial,
+    () => JSON.parse(localStorage.getItem(storagePrefix + key) ?? "null") ?? initial,
   );
-  useEffect(() => localStorage.setItem("mc." + key, JSON.stringify(v)), [v]);
+  useEffect(() => localStorage.setItem(storagePrefix + key, JSON.stringify(v)), [v]);
   return [v, set] as const;
 }
 const screen = (i: Item) => !!i.year;
@@ -113,7 +117,11 @@ function App() {
   const [savedPref, save] = stored("preferences", defaults),
     [fb, feedback] = stored<Feedback>("feedback", {}),
     [entries, journal] = stored<Entry[]>("journal", []);
-  const p = { ...defaults, ...savedPref };
+  const p: Pref = { ...defaults, ...savedPref, ...(beta ? {
+    wake: false, launchVoice: false, followup: false, ttsEngine: "browser",
+    prepareOnLaunch: false, compareExpressions: false, voiceSignal: false, textSignal: false,
+    hostedConsent: false, chatMode: savedPref.chatMode === "basic" ? "basic" : "local",
+  } : {}) };
   const chatMode = resolveChatMode(p.chatMode, p.localChat);
   const [page, go] = useState(0),
     [camera, enable] = useState(false),
@@ -685,7 +693,7 @@ function App() {
                 conversation.current,
                 hostedConversation.current,
               ),
-              allow_actions: propose && allowActions && chatMode === "local",
+              allow_actions: !beta && propose && allowActions && chatMode === "local",
             },
           ),
           signal: AbortSignal.any([signal, AbortSignal.timeout(85000)]),
@@ -1035,6 +1043,7 @@ function App() {
   }
   const voice = useVoice(p, command, (text) =>
     type((old) => (old.trim() ? old.trimEnd() + " " + text : text)),
+    beta,
   );
   const prep = useModelPreparation({
     ready: p.ready, automatic: p.prepareOnLaunch,
@@ -1104,6 +1113,7 @@ function App() {
         <input
           type="checkbox"
           checked={!!p[key]}
+          disabled={beta && ["wake", "followup", "wakeChime", "autoFinishDictation", "prepareOnLaunch", "textSignal", "voiceSignal"].includes(key)}
           onChange={() => {
             if (
               key === "wake" ||
@@ -1128,7 +1138,7 @@ function App() {
   const privacy = (
     <div className="panel stack settings-panel">
       <h2>Camera and microphone</h2>
-      <p>The camera and microphone start only when you enable them, including the optional microphone startup setting. Local voice continues while this tab is open, even when minimized; closing or reloading stops it. Switching tabs stops camera and browser dictation. Local camera frames and voice recordings are processed in memory and discarded. Browser dictation may upload audio.</p>
+      {beta ? <p>Beta camera frames are sent to the host PC for expression estimates, not proof of your feelings. AI questions and recent chat turns go to its local model. Browser speech may send audio to the browser provider. Camera and speech require your explicit permission. Offline wake mode and hosted AI are disabled.</p> : <p>The camera and microphone start only when you enable them, including the optional microphone startup setting. Local voice continues while this tab is open, even when minimized; closing or reloading stops it. Switching tabs stops camera and browser dictation. Local camera frames and voice recordings are processed in memory and discarded. Browser dictation may upload audio.</p>}
       <button onClick={() => openSettings("Voice & AI")}>Microphone, voice and hosted AI permissions</button>
       <h2>Local data and online services</h2>
       <p>Local preferences, saves and journal entries are visible to anyone using this browser profile. Online discovery sends genre queries and your selected region to TMDB, not camera or microphone data. Searches share entered city with Ticketmaster or search terms with Apple. Artwork loads from providers. Offline mode keeps the catalogue local; external links and browser speech recognition may still use the network.</p>
@@ -1194,7 +1204,7 @@ function App() {
             </select>
           </label>
           <label className="check">
-            <input type="checkbox" checked={p.compareExpressions} disabled={camera}
+            <input type="checkbox" checked={p.compareExpressions} disabled={camera || beta}
               onChange={e => pref({compareExpressions: e.target.checked})} />
             Compare both models on the same camera frame
           </label>
@@ -1203,7 +1213,7 @@ function App() {
           <button onClick={() => nav(1)}>Open Live Monitor</button>
         </>}
         {settingsCategory === "Voice & AI" && <>
-      {toggle("wake", "Use offline continuous wake-phrase mode")}
+      {beta ? <p>Beta supports manual browser speech only. Offline wake phrase, dictation, neural voice and hosted AI are disabled.</p> : toggle("wake", "Use offline continuous wake-phrase mode")}
       <label className="check">
         <input type="checkbox" checked={p.launchVoice && p.wake} disabled={!p.wake}
           onChange={event => {
@@ -1234,10 +1244,10 @@ function App() {
         >
           <option value="basic">Basic · no AI model required</option>
           <option value="local">Local AI · compact Ollama model</option>
-          <option value="hosted">
+          <option value="hosted" disabled={beta}>
             Hosted AI · no local language model required
           </option>
-          <option value="auto">Automatic · local first, faster fallback</option>
+          <option value="auto" disabled={beta}>Automatic · local first, faster fallback</option>
         </select>
       </label>
       {(chatMode === "hosted" || chatMode === "auto") && (
@@ -1404,7 +1414,7 @@ function App() {
           }}
         >
           <option value="browser">Browser voice</option>
-          <option value="kokoro">Kokoro neural voice (offline, English)</option>
+          <option value="kokoro" disabled={beta}>Kokoro neural voice (offline, English)</option>
         </select>
       </label>
       {p.ttsEngine === "kokoro" ? (
@@ -1450,7 +1460,7 @@ function App() {
         </>}
         {settingsCategory === "Model preparation" && <>
           {toggle("prepareOnLaunch", "Prepare installed models automatically on launch")}
-          {prep.controls}
+          {beta ? <p>Model preparation is managed by the beta host.</p> : prep.controls}
         </>}
       </section>
     </div>
@@ -1877,6 +1887,7 @@ function App() {
     >
       {!p.ready ? (
         <main className="welcome">
+          {beta && <p className="beta-notice" role="note">Private beta · Camera frames and AI questions go to the host PC when enabled. Browser speech may use your browser provider. Avoid private information and use separate browser profiles.</p>}
           <AudioLines size={54} />
           <h1>Mood Companion</h1>
           <p>
@@ -1926,6 +1937,7 @@ function App() {
             </nav>
           </aside>
           <main>
+            {beta && <p className="beta-notice" role="note">Private beta · Camera frames and AI questions go to the host PC when enabled. Browser speech may use your browser provider. Avoid private information and use separate browser profiles.</p>}
             <header className="app-header">
               <small>
                 {p.online
@@ -2026,7 +2038,7 @@ function App() {
             <CameraPanel
               visible={page === 1 || (page === 0 && camera)}
               active={camera}
-              setActive={enable}
+              setActive={(value) => { if (!value || !beta || window.confirm("Send camera frames to the beta host PC for expression analysis? You can stop at any time.")) enable(value); }}
               report={report}
               engine={p.expressionEngine}
               compare={p.compareExpressions}
@@ -2239,7 +2251,7 @@ function App() {
                   </section>
                   <section className="panel stack assistant-context assistant-preparation">
                     <h2>Model preparation</h2>
-                    {prep.controls}
+                    {beta ? <p>Model preparation is managed by the beta host.</p> : prep.controls}
                   </section>
                 </aside>
               </div>
@@ -2329,7 +2341,7 @@ function App() {
                         "feedback",
                         "journal",
                         "onlineSaved",
-                      ].forEach((k) => localStorage.removeItem("mc." + k));
+                      ].forEach((k) => localStorage.removeItem(storagePrefix + k));
                       sessionStorage.removeItem("mc.foodPopupAt");
                       location.reload();
                     }

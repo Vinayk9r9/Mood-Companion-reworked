@@ -974,3 +974,5 @@ form textarea {
   .journal-entry .journal-delete { justify-self: start; }
   .journal-controls-main { align-items: flex-start; }
 }
+
+.beta-notice { padding: 10px 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); color: var(--muted); font-size: 0.85rem; }

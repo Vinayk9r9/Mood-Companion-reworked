@@ -89,6 +89,7 @@ export function CameraPanel({
               signal: controller.signal,
             },
           );
+          if (res.status === 429) { timer = window.setTimeout(tick, 1500); return; }
           if (!res.ok) throw Error();
           const d = await res.json();
           if (!alive) return;
@@ -253,6 +254,7 @@ export function useVoice(
   p: Pref,
   run: (q: string, signal: AbortSignal, tone?: Signal) => string | Promise<string>,
   insertDictation: (text: string) => void,
+  beta = false,
 ) {
   const rec = useRef<any>(null),
     socket = useRef<WebSocket | null>(null),
@@ -480,6 +482,7 @@ export function useVoice(
     });
   }
   function startLocal(test = false, dictate = false) {
+    if (beta) return status("Offline host microphone is disabled in beta.");
     const phrase = p.wakePhrase.trim();
     if (!dictate && !validWake) {
       status("Enter 2–8 English words in Voice settings.");
@@ -562,6 +565,7 @@ export function useVoice(
     };
   }
   function startOnLaunch() {
+    if (beta) return;
     if (!canAutoListen(launchOptInAtOpen.current && settings.current.launchVoice,
       settings.current.wake, !document.hidden, manualActivity.current) ||
       socket.current || rec.current || !validWake) return;
@@ -571,12 +575,13 @@ export function useVoice(
   }
   function start() {
     stop();
-    if (p.wake) return startLocal();
+    if (p.wake && !beta) return startLocal();
     if (p.speak && p.ttsEngine === "kokoro") unlockAudio();
     const R =
       (window as any).SpeechRecognition ||
       (window as any).webkitSpeechRecognition;
     if (!R) return status("Speech unavailable · type instead");
+    if (beta && !window.confirm("Use your device microphone for this request? Your browser speech provider may process audio online.")) return;
     const r = new R();
     rec.current = r;
     r.lang = p.voice;
@@ -642,7 +647,7 @@ export function useVoice(
     latency,
     ttsNote,
     dictating: dictation,
-    dictationControls: (
+    dictationControls: beta ? null : (
       <div className="row dictation-actions">
         <button
           type="button"

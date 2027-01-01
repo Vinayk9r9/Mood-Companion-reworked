@@ -42,3 +42,5 @@ android/**/build/
 android/local.properties
 android/**/*.jks
 android/**/*.keystore
+
+beta-config.json
